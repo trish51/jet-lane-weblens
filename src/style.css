@@ -1,0 +1,155 @@
+/* Jet Lane — bright blue sky, racing red, sunshine yellow. Fredoka for titles, numbers and
+   buttons; Nunito for small UI text. Buttons have a 3D bottom edge that presses down. */
+
+:root {
+  --safe-top: calc(env(safe-area-inset-top, 0px) + var(--dev-inset, 0px));
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --display: "Fredoka", "Nunito", ui-rounded, system-ui, sans-serif;
+  --body: "Nunito", ui-rounded, system-ui, sans-serif;
+
+  --ink: #14315c;
+  --muted: #5b7096;
+  --cream: #fffdf6;
+  --edge: #c9d6ea;
+  --red: #ef2b36;
+  --red-edge: #a8141d;
+  --sun: #ffd23f;
+  --sun-edge: #d9a514;
+  --sky: #68b4f5;
+  --mint: #2fd39a;
+  --shadow: 0 10px 24px rgba(10, 40, 90, 0.22);
+  color-scheme: light;
+  font-family: var(--body);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #68b4f5; color: var(--ink); font-family: var(--body);
+  touch-action: none; overscroll-behavior: none;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
+
+canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+.safe-probe { position: fixed; left: 0; top: 0; width: 1px; height: var(--safe-top); pointer-events: none; visibility: hidden; }
+.hidden { display: none !important; }
+
+/* ---------- screens ---------- */
+.screen {
+  position: fixed; inset: 0; display: flex; flex-direction: column;
+  padding: calc(var(--safe-top) + 12px) 16px calc(var(--safe-bottom) + 12px);
+  transition: opacity 0.22s ease, transform 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.screen.out { opacity: 0; transform: translateY(12px) scale(0.985); }
+.dim { background: rgba(12, 40, 90, 0.42); justify-content: center; align-items: center; z-index: 20; }
+
+/* ---------- buttons ---------- */
+.btn {
+  --b: var(--red); --e: var(--red-edge); --f: #fff;
+  position: relative; width: 100%; height: 56px; margin-top: 14px;
+  border-radius: 18px; background: var(--b); color: var(--f);
+  font-family: var(--display); font-weight: 600; font-size: 20px; letter-spacing: 0.5px;
+  box-shadow: 0 5px 0 var(--e), 0 9px 16px rgba(10, 40, 90, 0.25);
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.12s;
+}
+.btn::after {
+  content: ""; position: absolute; left: 10px; right: 10px; top: 5px; height: 38%;
+  border-radius: 12px; background: linear-gradient(rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0)); pointer-events: none;
+}
+.btn.big { height: 70px; font-size: 32px; border-radius: 24px; letter-spacing: 2px; }
+.btn.small { height: 48px; font-size: 17px; border-radius: 15px; }
+.btn.alt { --b: var(--cream); --e: var(--edge); --f: var(--ink); }
+.btn.sun { --b: var(--sun); --e: var(--sun-edge); --f: #5a3b00; }
+.btn.pressed { transform: translateY(4px); box-shadow: 0 1px 0 var(--e), 0 3px 6px rgba(10, 40, 90, 0.2); }
+.btn.busy { pointer-events: none; }
+.btn.busy::before { content: ""; width: 16px; height: 16px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.btn:disabled { --b: #e6ecf4; --e: #c3cedd; --f: #93a3bb; box-shadow: 0 4px 0 var(--e); }
+.btn:disabled::after { display: none; }
+.btn.pulse { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { transform: translateY(-3px) scale(1.03); } }
+.btn.pulse.pressed { animation: none; }
+.btn-row { display: flex; gap: 12px; margin-top: 14px; width: 100%; }
+.btn-row .btn { margin-top: 0; flex: 1; }
+.icon-btn {
+  width: 44px; height: 44px; border-radius: 50%; background: var(--cream); color: var(--ink);
+  box-shadow: 0 4px 0 var(--edge), 0 6px 12px rgba(10, 40, 90, 0.2);
+  display: grid; place-items: center; flex: none; transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+.icon-btn svg { width: 22px; height: 22px; }
+.icon-btn.pressed { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); }
+
+/* ---------- home ----------
+   Snapchat's Lens carousel (while people browse Lenses) covers the top ~6.5% of the screen, the
+   left ~13% down to ~33% height, and the bottom ~15.5%. The logo is centred and narrow (it never
+   reaches the left 13%); PLAY and the garage sit above the reserved bottom strip (.home-foot). */
+#home { align-items: center; padding-top: calc(var(--safe-top) + 9vh); padding-bottom: calc(var(--safe-bottom) + 15.5vh); }
+.logo { font-family: var(--display); font-weight: 700; line-height: 0.86; text-align: center; max-width: 70vw; }
+.logo span { display: block; paint-order: stroke fill; filter: drop-shadow(0 6px 0 rgba(10, 40, 90, 0.28)); }
+.logo .l1 { font-size: clamp(56px, 19vw, 92px); color: var(--red); -webkit-text-stroke: 12px #fff; transform: rotate(-4deg) translateX(-4vw); animation: bob 3s ease-in-out infinite; }
+.logo .l2 { font-size: clamp(52px, 17vw, 84px); color: var(--sun); -webkit-text-stroke: 12px var(--ink); transform: rotate(-4deg) translateX(5vw); animation: bob 3s ease-in-out -1.2s infinite; }
+@keyframes bob { 50% { translate: 0 -5px; } }
+.tagline { margin-top: 14px; font-weight: 800; font-size: 16px; color: #fff; text-shadow: 0 2px 0 rgba(10, 40, 90, 0.35); }
+.home-actions { margin-top: auto; width: min(78vw, 340px); display: flex; flex-direction: column; align-items: center; }
+.home-best { margin-top: 12px; font-weight: 800; font-size: 15px; color: #fff; text-shadow: 0 2px 0 rgba(10, 40, 90, 0.4); }
+.home-best b { font-family: var(--display); font-size: 18px; }
+.home-foot { position: absolute; left: 0; right: 0; bottom: calc(var(--safe-bottom) + 10px); display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.status-line { font-size: 12px; font-weight: 800; color: #fff; background: rgba(10, 40, 90, 0.5); border-radius: 99px; padding: 3px 10px; max-width: 92vw; text-align: center; }
+.build-tag { font-size: 11px; font-weight: 800; color: rgba(255, 255, 255, 0.85); }
+
+/* ---------- HUD ---------- */
+.hud { position: fixed; inset: 0; pointer-events: none; padding: calc(var(--safe-top) + 10px) 12px 0; }
+.hud button { pointer-events: auto; }
+.hud-top { display: flex; align-items: flex-start; justify-content: space-between; }
+.dist-wrap { text-align: center; color: #fff; text-shadow: 0 3px 0 rgba(10, 40, 90, 0.4); }
+.dist { font-family: var(--display); font-weight: 700; line-height: 1; }
+.dist b { font-size: 46px; letter-spacing: 1px; -webkit-text-stroke: 1px rgba(10, 40, 90, 0.25); }
+.dist span { font-size: 22px; margin-left: 2px; }
+.best-line { font-weight: 800; font-size: 12px; letter-spacing: 1px; opacity: 0.92; }
+.best-line.beat { color: var(--sun); }
+.cam-slot { width: 64px; height: 64px; }
+.hud-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.coin-chip { display: flex; align-items: center; gap: 6px; background: rgba(10, 40, 90, 0.42); border-radius: 99px; padding: 4px 12px 4px 5px; color: #fff; font-family: var(--display); font-weight: 600; font-size: 18px; }
+.coin-ico { display: inline-block; width: 20px; height: 20px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff3a0, #ffd23f 45%, #e09a00); box-shadow: inset 0 0 0 2px #c98a00; vertical-align: -3px; }
+.coin-chip.pop { animation: pop 0.25s ease; }
+@keyframes pop { 50% { transform: scale(1.18); } }
+.jet-meter { flex: 1; display: flex; align-items: center; gap: 6px; background: rgba(10, 40, 90, 0.42); border-radius: 99px; padding: 5px 6px 5px 10px; }
+.jet-label { font-family: var(--display); font-weight: 700; font-size: 14px; color: #fff; letter-spacing: 1px; }
+.jet-bar { flex: 1; height: 14px; border-radius: 99px; background: rgba(255, 255, 255, 0.22); overflow: hidden; position: relative; }
+.jet-bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; border-radius: 99px; background: linear-gradient(90deg, #ff8a1f, #ffd23f 55%, #fff3a0); transform-origin: left; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.12); }
+.jet-meter.low .jet-bar i { background: linear-gradient(90deg, #ff2d2d, #ff7a59); }
+.jet-meter.low { animation: lowblink 0.5s steps(2) infinite; }
+@keyframes lowblink { 50% { background: rgba(200, 30, 30, 0.6); } }
+.jet-meter.fill { animation: fillflash 0.4s ease; }
+@keyframes fillflash { 30% { background: rgba(47, 211, 154, 0.75); transform: scale(1.04); } }
+.mult-chip { position: absolute; right: 12px; top: calc(var(--safe-top) + 126px); font-family: var(--display); font-weight: 700; font-size: 22px; color: var(--sun); text-shadow: 0 2px 0 rgba(10, 40, 90, 0.5); }
+
+/* first-run coach: a finger holding down */
+.coach { position: absolute; left: 0; right: 0; top: 46%; display: flex; flex-direction: column; align-items: center; gap: 10px; color: #fff; text-shadow: 0 2px 0 rgba(10, 40, 90, 0.5); }
+.coach-text { font-family: var(--display); font-size: 24px; font-weight: 600; background: rgba(10, 40, 90, 0.45); padding: 6px 16px; border-radius: 99px; text-shadow: none; }
+.coach-text b { color: var(--sun); }
+.finger { width: 54px; height: 54px; border-radius: 50%; background: rgba(255, 255, 255, 0.85); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.6); animation: press 1.4s ease-in-out infinite; }
+@keyframes press { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.6); } 40%, 70% { transform: scale(0.82); box-shadow: 0 0 0 18px rgba(255, 255, 255, 0); } }
+
+/* ---------- panels ---------- */
+.panel { width: min(86vw, 360px); background: var(--cream); border-radius: 26px; padding: 22px 20px 20px; box-shadow: 0 8px 0 var(--edge), var(--shadow); text-align: center; display: flex; flex-direction: column; align-items: center; animation: panelin 0.35s cubic-bezier(0.2, 1.4, 0.4, 1); }
+@keyframes panelin { from { transform: translateY(30px) scale(0.92); opacity: 0; } }
+.tag { font-family: var(--display); font-weight: 700; font-size: 26px; letter-spacing: 2px; color: var(--red); }
+.over-dist { font-family: var(--display); font-weight: 700; color: var(--ink); line-height: 1; margin-top: 6px; }
+.over-dist b { font-size: 64px; }
+.over-dist span { font-size: 28px; margin-left: 4px; }
+.over-best { font-weight: 800; font-size: 15px; color: var(--muted); margin-top: 4px; }
+.over-best.new { color: #fff; background: var(--red); border-radius: 99px; padding: 3px 12px; animation: pop 0.5s ease 2; }
+.chips { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; justify-content: center; }
+.chip { display: inline-flex; align-items: center; gap: 4px; background: #eef3fb; border-radius: 99px; padding: 5px 12px; font-weight: 800; font-size: 15px; }
+.panel .status-line { margin-top: 10px; background: #eef3fb; color: var(--muted); }
+
+/* dev: ?carousel draws Snapchat's carousel overlay areas */
+.carousel-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 50; }
+.carousel-overlay i { position: absolute; background: rgba(255, 0, 0, 0.28); outline: 1px solid red; }
+.carousel-overlay .t { left: 0; right: 0; top: 0; height: 6.5%; }
+.carousel-overlay .l { left: 0; top: 6.5%; width: 13%; height: 26.5%; }
+.carousel-overlay .b { left: 0; right: 0; bottom: 0; height: 15.5%; }

@@ -1,0 +1,309 @@
+// sim.ts — the game world in metres and seconds. No DOM, no canvas: render.ts draws it, main.ts
+// feeds it input, scripts/test.mjs can drive it headless.
+import type { Vehicle } from "./vehicles";
+import { spawnAhead } from "./spawn";
+
+/** Hero-car tuning. Vehicles scale these (vehicles.ts). */
+export const BASE = {
+  g: 25, // m/s² down
+  thrust: 41, // m/s² up while the jet fires
+  maxUp: 12.5,
+  maxDown: -21,
+  tank: 3.4, // seconds of jet on a full tank
+  recharge: 0.42, // tanks per second while driving on the road
+  fuelPickup: 0.5, // tanks per canister
+  v0: 12.5, // starting speed, m/s
+  vMax: 26, // speed it approaches far down the road
+  vRamp: 2400, // metres to get most of the way there
+  hardLand: -15.5, // vy (m/s) below which a landing is hard
+};
+
+export type Kind =
+  | "traffic" | "cone" | "pothole" | "works" // road
+  | "bird" | "drone" | "balloon" // sky
+  | "fuel" | "coin" | "ramp" // pickups / launch
+  | "farcar"; // far-lane traffic (scenery only)
+
+export interface Ent {
+  kind: Kind;
+  x: number; // left edge, metres along the road
+  y: number; // bottom, metres above the road
+  w: number;
+  h: number;
+  vx: number; // own speed (m/s, + = with traffic)
+  /** per-entity variety: colour index, animation phase, bob amplitude */
+  v: number;
+  phase: number;
+  baseY: number;
+  bob: number;
+  dead?: boolean;
+  near?: boolean; // near-miss already counted
+}
+
+export type Ev =
+  | { t: "liftoff" } | { t: "land"; hard: boolean } | { t: "fuel"; x: number; y: number }
+  | { t: "crash"; x: number; y: number; kind: Kind } | { t: "shield"; x: number; y: number }
+  | { t: "near"; x: number; y: number } | { t: "empty" } | { t: "coin"; x: number; y: number };
+
+export interface Box { x0: number; x1: number; y0: number; y1: number }
+
+export function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export class World {
+  readonly rand: () => number;
+  time = 0;
+  /** car: x = centre of the car along the road, alt = wheels above the road */
+  x = 0;
+  alt = 0;
+  vy = 0;
+  speed = BASE.v0;
+  onGround = true;
+  hold = false;
+  thrusting = false;
+  fuel = 1; // 0..1 of the tank
+  shields: number;
+  invuln = 0; // seconds of grace after a shield pops
+  coins = 0;
+  crashed = false;
+  crashTime = 0;
+  spin = 0; // crash tumble (rad/s)
+  crashRot = 0;
+  airTime = 0;
+  ceiling = 26; // metres; main.ts sets it from the layout
+  ents: Ent[] = [];
+  events: Ev[] = [];
+  /** spawn bookkeeping (spawn.ts) */
+  nextX = 34;
+  skyX = 45;
+  roadFreeX = 0;
+  lastFuelX = 0;
+  startX = 0;
+  god = false;
+
+  constructor(readonly veh: Vehicle, seed: number) {
+    this.rand = rng(seed);
+    this.shields = veh.shields;
+  }
+
+  get dist(): number {
+    return Math.max(0, this.x - this.startX);
+  }
+
+  /** Cruise speed for the distance covered so far. */
+  cruise(): number {
+    const k = 1 - Math.exp(-this.dist / BASE.vRamp);
+    return (BASE.v0 + (BASE.vMax - BASE.v0) * k) * this.veh.speed;
+  }
+
+  carBox(): Box {
+    const v = this.veh;
+    const inset = Math.min(0.45, v.len * 0.12); // forgiving: hitboxes a bit smaller than the art
+    return { x0: this.x - v.len / 2 + inset, x1: this.x + v.len / 2 - inset, y0: this.alt + 0.18, y1: this.alt + v.height * 0.82 };
+  }
+
+  step(dt: number): void {
+    this.time += dt;
+    const v = this.veh;
+    if (this.crashed) {
+      this.speed *= Math.pow(0.18, dt);
+      this.x += this.speed * dt;
+      this.vy -= BASE.g * dt;
+      this.alt += this.vy * dt;
+      this.crashRot += this.spin * dt;
+      if (this.alt <= 0) {
+        this.alt = 0;
+        this.vy = Math.abs(this.vy) > 4 ? -this.vy * 0.35 : 0;
+        this.spin *= Math.pow(0.03, dt);
+        // settle on the wheels or the roof, whichever is nearer
+        const flat = Math.round(this.crashRot / Math.PI) * Math.PI;
+        this.crashRot += (flat - this.crashRot) * Math.min(1, dt * 4);
+      }
+      this.crashTime += dt;
+      this.moveEnts(dt);
+      return;
+    }
+
+    // speed eases toward cruise (and recovers after a hard landing)
+    const target = this.cruise();
+    this.speed += (target - this.speed) * Math.min(1, dt * (this.speed < target ? 0.9 : 3));
+    this.x += this.speed * dt;
+    if (this.invuln > 0) this.invuln -= dt;
+
+    // jet
+    const wantJet = this.hold;
+    const canJet = this.fuel > 0;
+    const was = this.thrusting;
+    this.thrusting = wantJet && canJet;
+    if (wantJet && !canJet && was) this.events.push({ t: "empty" });
+    if (this.thrusting) {
+      this.fuel = Math.max(0, this.fuel - dt / (BASE.tank * v.tank));
+      this.vy += BASE.thrust * v.thrust * dt;
+      if (this.onGround) {
+        this.onGround = false;
+        this.airTime = 0;
+        this.events.push({ t: "liftoff" });
+      }
+    }
+    if (!this.onGround) {
+      this.vy -= BASE.g * v.gravity * dt;
+      this.vy = Math.max(BASE.maxDown * Math.sqrt(v.gravity), Math.min(BASE.maxUp, this.vy));
+      this.alt += this.vy * dt;
+      this.airTime += dt;
+      const top = this.ceiling - v.height;
+      if (this.alt > top) {
+        this.alt = top;
+        if (this.vy > 0) this.vy = 0;
+      }
+      if (this.alt <= 0) {
+        this.alt = 0;
+        const hard = this.vy < BASE.hardLand;
+        if (hard) this.speed *= 0.8;
+        this.vy = 0;
+        this.onGround = true;
+        this.events.push({ t: "land", hard });
+      }
+    } else {
+      this.vy = 0;
+      this.fuel = Math.min(1, this.fuel + dt * BASE.recharge * v.recharge);
+    }
+
+    this.moveEnts(dt);
+    spawnAhead(this);
+    this.collide();
+  }
+
+  private moveEnts(dt: number): void {
+    const behind = this.x - 40;
+    for (const e of this.ents) {
+      e.x += e.vx * dt;
+      e.phase += dt;
+      if (e.bob) e.y = e.baseY + Math.sin(e.phase * (e.kind === "balloon" ? 0.7 : 1.8) + e.v * 6) * e.bob;
+      if (e.x + e.w < behind) e.dead = true;
+    }
+    this.ents = this.ents.filter((e) => !e.dead);
+  }
+
+  /** Collision shape(s) for an entity (metres), already shrunk to be fair. */
+  static hitBoxes(e: Ent): Box[] {
+    const b = (x0: number, x1: number, y0: number, y1: number): Box => ({ x0: e.x + x0, x1: e.x + x1, y0: e.y + y0, y1: e.y + y1 });
+    switch (e.kind) {
+      case "traffic": return [b(0.25, e.w - 0.2, 0.1, e.h * 0.55), b(e.w * 0.25, e.w * 0.8, 0.1, e.h * 0.92)];
+      case "cone": return [b(0.12, e.w - 0.12, 0, e.h * 0.9)];
+      case "pothole": return [b(0.35, e.w - 0.35, -0.2, 0.06)];
+      case "works": return [b(0.15, e.w - 0.15, 0, e.h * 0.92)];
+      case "bird": return [b(e.w * 0.2, e.w * 0.8, e.h * 0.2, e.h * 0.8)];
+      case "drone": return [b(0.15, e.w - 0.15, 0.1, e.h * 0.85)];
+      case "balloon": {
+        // envelope (two boxes approximating the bulb) + basket
+        const w = e.w;
+        return [b(w * 0.12, w * 0.88, e.h * 0.42, e.h * 0.92), b(w * 0.28, w * 0.72, e.h * 0.3, e.h * 0.99), b(w * 0.4, w * 0.6, 0, e.h * 0.14)];
+      }
+      case "fuel": case "coin": return [b(-0.15, e.w + 0.15, -0.15, e.h + 0.15)]; // generous pickups
+      default: return [];
+    }
+  }
+
+  private collide(): void {
+    const c = this.carBox();
+    for (const e of this.ents) {
+      if (e.dead || e.kind === "farcar" || e.kind === "ramp") continue;
+      if (e.x > c.x1 + 2 || e.x + e.w < c.x0 - 2) continue;
+      const boxes = World.hitBoxes(e);
+      let hit = false;
+      for (const h of boxes) {
+        if (e.kind === "pothole") {
+          // only bites when a wheel drops into it
+          if (this.onGround && this.alt < 0.05 && c.x1 > h.x0 && c.x0 < h.x1) hit = true;
+        } else if (c.x1 > h.x0 && c.x0 < h.x1 && c.y1 > h.y0 && c.y0 < h.y1) hit = true;
+      }
+      if (e.kind === "fuel") {
+        if (hit) {
+          e.dead = true;
+          this.fuel = Math.min(1, this.fuel + BASE.fuelPickup);
+          this.events.push({ t: "fuel", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+        }
+        continue;
+      }
+      if (e.kind === "coin") {
+        if (hit) {
+          e.dead = true;
+          this.coins += 1;
+          this.events.push({ t: "coin", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+        }
+        continue;
+      }
+      if (hit) {
+        if (this.god || this.invuln > 0) continue;
+        if (this.shields > 0) {
+          this.shields--;
+          this.invuln = 1.2;
+          e.dead = true;
+          this.speed *= 0.75;
+          this.events.push({ t: "shield", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+          continue;
+        }
+        this.crash(e);
+        return;
+      }
+      // near miss: a sky obstacle or a traffic car passing within a whisker of the car
+      if (!e.near && e.kind !== "pothole" && e.x + e.w < c.x0 + 0.2) {
+        e.near = true;
+        const m = 0.9;
+        const close = boxes.some((h) => c.x1 > h.x0 - m && c.x0 < h.x1 + m && c.y1 > h.y0 - m && c.y0 < h.y1 + m);
+        if (close) this.events.push({ t: "near", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+      }
+    }
+  }
+
+  crash(e: Ent | null): void {
+    this.crashed = true;
+    this.thrusting = false;
+    this.crashTime = 0;
+    this.crashRot = 0;
+    this.spin = (this.onGround ? 7 : 11) * (this.rand() < 0.5 ? -1 : 1);
+    this.vy = Math.max(this.vy, 0) + 6.5;
+    this.onGround = false;
+    const kind = e?.kind ?? "cone";
+    this.events.push({ t: "crash", x: e ? e.x + e.w / 2 : this.x, y: e ? e.y + e.h / 2 : this.alt, kind });
+  }
+}
+
+/** Dev autopilot (recordings and soak tests): pick a safe altitude a little way ahead and steer to it. */
+export function autopilot(w: World): boolean {
+  const look0 = w.x - 1;
+  const look1 = w.x + 6 + w.speed * 0.9;
+  const blocked: [number, number][] = [];
+  let fuelY: number | null = null;
+  for (const e of w.ents) {
+    if (e.x > look1 || e.x + e.w < look0) continue;
+    if (e.kind === "fuel" && w.fuel < 0.7) fuelY = e.y;
+    if (e.kind === "fuel" || e.kind === "coin" || e.kind === "farcar" || e.kind === "ramp") continue;
+    for (const h of World.hitBoxes(e)) blocked.push([h.y0 - w.veh.height - 0.9, h.y1 + 0.9]);
+  }
+  const free = (a: number) => a >= 0 && a <= w.ceiling - w.veh.height && !blocked.some(([lo, hi]) => a > lo && a < hi);
+  let target = fuelY ?? 0;
+  if (!free(target)) {
+    let best = Infinity;
+    for (let a = 0; a < w.ceiling; a += 0.5) {
+      if (!free(a)) continue;
+      const cost = Math.abs(a - w.alt) + a * 0.15;
+      if (cost < best) {
+        best = cost;
+        target = a;
+      }
+    }
+  }
+  // hold if below target (with a lead on velocity), or to cushion a hard landing
+  const lead = w.alt + w.vy * 0.28;
+  if (target > 0.1) return lead < target;
+  return w.vy < -11 && w.alt < 3;
+}

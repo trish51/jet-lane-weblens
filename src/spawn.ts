@@ -1,0 +1,171 @@
+// spawn.ts — lays the course out ahead of the car, one pattern at a time. Each pattern has its own
+// stretch of road, so hazards never stack into something unfair; difficulty (0..1) grows with
+// distance: shorter gaps, more birds per flock, more drones, combos.
+import { World, type Ent, type Kind } from "./sim";
+
+const AHEAD = 70; // metres past the car that are always populated
+
+export const SIZES: Record<Kind, [number, number]> = {
+  traffic: [4.3, 1.55],
+  cone: [0.6, 0.85],
+  pothole: [1.9, 0.12],
+  works: [2.8, 1.3],
+  bird: [1.55, 1.0],
+  drone: [1.9, 0.7],
+  balloon: [5.6, 8.6],
+  fuel: [0.85, 1.05],
+  coin: [0.7, 0.7],
+  ramp: [5.5, 1.6],
+  farcar: [4.3, 1.55],
+};
+
+function add(w: World, kind: Kind, x: number, y: number, extra: Partial<Ent> = {}): Ent {
+  const [ew, eh] = SIZES[kind];
+  const e: Ent = { kind, x, y, w: ew, h: eh, vx: 0, v: w.rand(), phase: w.rand() * 10, baseY: y, bob: 0, ...extra };
+  if (extra.y === undefined) e.baseY = y;
+  w.ents.push(e);
+  return e;
+}
+
+const between = (w: World, a: number, b: number) => a + (b - a) * w.rand();
+let skyFloor = 2.5;
+
+type Pattern = (w: World, x: number, d: number) => number; // returns the length used
+
+const road: Record<string, Pattern> = {
+  cones(w, x, d) {
+    const n = 2 + (d > 0.35 ? 1 : 0) + (d > 0.75 && w.rand() < 0.5 ? 1 : 0);
+    for (let i = 0; i < n; i++) add(w, "cone", x + i * 1.35, 0);
+    return n * 1.35;
+  },
+  pothole(w, x, d) {
+    add(w, "pothole", x, 0);
+    if (d > 0.3 && w.rand() < 0.5) {
+      add(w, "pothole", x + 4.2, 0);
+      return 6.1;
+    }
+    return 1.9;
+  },
+  works(w, x) {
+    add(w, "cone", x, 0);
+    add(w, "cone", x + 1.5, 0);
+    add(w, "works", x + 3.0, 0);
+    add(w, "cone", x + 6.2, 0);
+    return 6.8;
+  },
+  traffic(w, x) {
+    const vx = between(w, 4.5, 7.5);
+    add(w, "traffic", x, 0, { vx, v: w.rand() });
+    // it keeps driving away from us: keep the road clear to where we'll catch it
+    const eta = (x - w.x) / Math.max(3, w.speed - vx);
+    w.roadFreeX = x + 4.3 + vx * eta + 8;
+    return 4.3;
+  },
+};
+
+const sky: Record<string, Pattern> = {
+  birds(w, x, d) {
+    const n = 3 + Math.floor(w.rand() * (1 + d * 4));
+    const a = between(w, Math.max(3, skyFloor + 1), w.ceiling - 4);
+    const dir = w.rand() < 0.5 ? 1 : -1;
+    for (let i = 0; i < n; i++) {
+      const row = Math.ceil(i / 2) * (i % 2 ? 1 : -1); // V formation
+      const y = Math.max(skyFloor, Math.min(w.ceiling - 2, a + row * 0.8 * dir));
+      add(w, "bird", x + Math.abs(row) * 1.5, y, { vx: -2.6, bob: 0.35 });
+    }
+    return 2 + n * 0.8;
+  },
+  drones(w, x, d) {
+    const n = 1 + Math.floor(d * 2.6 + w.rand() * 0.8);
+    const gap = 5.5 - d * 1;
+    // pick altitudes leaving a gap somewhere
+    const used: number[] = [];
+    for (let i = 0; i < n; i++) {
+      let a = 0;
+      for (let k = 0; k < 12; k++) {
+        a = between(w, skyFloor, w.ceiling - 2.5);
+        if (used.every((u) => Math.abs(u - a) > gap)) break;
+      }
+      used.push(a);
+      add(w, "drone", x + i * 3.2, a, { bob: 0.9 });
+    }
+    return n * 3.2;
+  },
+  balloon(w, x) {
+    const a = between(w, skyFloor, Math.max(skyFloor + 0.5, w.ceiling - 10));
+    add(w, "balloon", x, a, { vx: 0.35, bob: 0.7 });
+    return 6.5;
+  },
+};
+
+/** Road hazard with something low in the sky over it: the way through is high. */
+function combo(w: World, x: number, d: number): number {
+  const len = road[w.rand() < 0.5 ? "cones" : "works"](w, x, d);
+  add(w, w.rand() < 0.5 ? "drone" : "bird", x + len / 2, between(w, 3.6, 4.6), { bob: 0.3, vx: 0 });
+  return len + 1;
+}
+
+function pick<T>(w: World, items: [T, number][]): T {
+  let sum = 0;
+  for (const [, p] of items) sum += p;
+  let r = w.rand() * sum;
+  for (const [it, p] of items) {
+    r -= p;
+    if (r <= 0) return it;
+  }
+  return items[0][0];
+}
+
+const ROADISH = new Set<Kind>(["cone", "pothole", "works", "traffic"]);
+/** Lowest altitude a sky pattern may use around x (keeps it clear of road hazards below). */
+function floorAt(w: World, x0: number, x1: number): number {
+  for (const e of w.ents) if (ROADISH.has(e.kind) && e.x < x1 + 7 && e.x + e.w > x0 - 7) return 6;
+  return x1 + 7 > w.nextX ? 6 : 2.5; // the road track may still drop something here
+}
+
+/** Two tracks: road hazards and sky hazards are spaced independently, so the sky stays busy. */
+export function spawnAhead(w: World): void {
+  while (w.nextX < w.x + AHEAD) {
+    const x = w.nextX;
+    const dist = x - w.startX;
+    const d = Math.min(1, dist / 3200);
+    let len: number;
+    if (x < w.roadFreeX) {
+      len = 0;
+      w.nextX = w.roadFreeX;
+      continue;
+    }
+    if (dist < 60) len = road.cones(w, x, 0); // the first thing you meet: a gentle hop
+    else {
+      const choices: [Pattern, number][] = [[road.cones, 1.2], [road.pothole, 0.9], [road.works, 0.6 + d * 0.4], [road.traffic, 1]];
+      if (d > 0.15) choices.push([combo, d * 1.6]);
+      len = pick(w, choices)(w, x, d);
+    }
+    w.nextX = x + len + (20 - 8 * d) + w.rand() * (12 - 4 * d);
+  }
+
+  while (w.skyX < w.x + AHEAD) {
+    const x = w.skyX;
+    const dist = x - w.startX;
+    const d = Math.min(1, dist / 3200);
+    if (dist < 45) {
+      w.skyX = 45 + w.startX;
+      continue;
+    }
+    // a fuel canister every couple of hundred metres, up in the air
+    if (dist - w.lastFuelX > 160 + w.rand() * 110 && dist > 110) {
+      w.lastFuelX = dist;
+      add(w, "fuel", x, between(w, 4, w.ceiling - 4), { bob: 0.25 });
+      w.skyX = x + 8;
+      continue;
+    }
+    skyFloor = floorAt(w, x, x + 10);
+    const choices: [Pattern, number][] = [[sky.birds, 1.3], [sky.drones, 0.7 + d], [sky.balloon, 0.55]];
+    const len = pick(w, choices)(w, x, d);
+    w.skyX = x + len + (15 - 6 * d) + w.rand() * (10 - 3 * d);
+  }
+
+  // oncoming far-lane traffic: scenery, adds life to the road
+  const far = w.ents.reduce((m, e) => (e.kind === "farcar" ? Math.max(m, e.x) : m), -Infinity);
+  if (far < w.x + AHEAD - 30 && w.rand() < 0.02) add(w, "farcar", w.x + AHEAD + 30, 0, { vx: -between(w, 9, 14) });
+}

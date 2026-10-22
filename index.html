@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Jet Lane</title>
+  </head>
+  <body>
+    <canvas id="game" aria-label="Jet Lane"></canvas>
+    <div id="safeProbe" class="safe-probe" aria-hidden="true"></div>
+
+    <!-- PLAY HUD -->
+    <section id="hud" class="hud hidden">
+      <div class="hud-top">
+        <button id="pauseBtn" class="icon-btn" aria-label="Pause">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/></svg>
+        </button>
+        <div class="dist-wrap">
+          <div class="dist"><b id="distNum">0</b><span>m</span></div>
+          <div id="bestLine" class="best-line">BEST 0 m</div>
+        </div>
+        <div id="camSlot" class="cam-slot"></div>
+      </div>
+      <div class="hud-row">
+        <div class="coin-chip"><i class="coin-ico"></i><b id="coinNum">0</b></div>
+        <div id="jetMeter" class="jet-meter">
+          <span class="jet-label">JET</span>
+          <div class="jet-bar"><i id="jetFill"></i></div>
+        </div>
+      </div>
+      <div id="multChip" class="mult-chip hidden">×1</div>
+      <div id="coach" class="coach hidden">
+        <div class="finger"></div>
+        <div class="coach-text"><b>HOLD</b> to fire the jets</div>
+      </div>
+    </section>
+
+    <!-- HOME -->
+    <section id="home" class="screen home">
+      <h1 class="logo" aria-label="Jet Lane">
+        <span class="l1">JET</span>
+        <span class="l2">LANE</span>
+      </h1>
+      <p class="tagline">Hold to fly. Dodge everything.</p>
+      <div class="home-actions">
+        <button id="playBtn" class="btn big pulse">PLAY</button>
+        <div class="btn-row">
+          <button id="garageBtn" class="btn small alt">Garage</button>
+          <button id="boardBtn" class="btn small alt">Leaderboard</button>
+        </div>
+        <div id="homeBest" class="home-best">Best: <b id="homeBestNum">0</b> m</div>
+      </div>
+      <div class="home-foot">
+        <div id="homeStatus" class="status-line hidden"></div>
+        <div id="buildTag" class="build-tag hidden"></div>
+      </div>
+    </section>
+
+    <!-- PAUSED -->
+    <section id="pause" class="screen dim hidden">
+      <div class="panel">
+        <div class="tag">PAUSED</div>
+        <button id="resumeBtn" class="btn">Resume</button>
+        <button id="quitBtn" class="btn alt small">Home</button>
+      </div>
+    </section>
+
+    <!-- GAME OVER -->
+    <section id="over" class="screen dim hidden">
+      <div class="panel over">
+        <div id="overTitle" class="tag">CRASHED!</div>
+        <div class="over-dist"><b id="overDist">0</b><span>m</span></div>
+        <div id="overBest" class="over-best">Best 0 m</div>
+        <div class="chips">
+          <span class="chip"><i class="coin-ico"></i> <b id="overCoins">0</b></span>
+        </div>
+        <div id="overStatus" class="status-line hidden"></div>
+        <button id="retryBtn" class="btn">Again!</button>
+        <button id="overHomeBtn" class="btn alt small">Home</button>
+      </div>
+    </section>
+
+    <div id="carouselOverlay" class="carousel-overlay hidden" aria-hidden="true"><i class="t"></i><i class="l"></i><i class="b"></i></div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
