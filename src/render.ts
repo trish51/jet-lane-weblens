@@ -67,6 +67,7 @@ export class Renderer {
     // far-lane traffic (scenery), then road-level hazards, then shadows
     for (const e of w.ents) if (e.kind === "farcar") this.drawFarCar(e, sx(e.x));
     for (const e of w.ents) if (e.kind === "pothole") this.drawPothole(e, sx(e.x));
+    for (const e of w.ents) if (e.kind === "ramp") this.drawRamp(e, sx(e.x));
     this.drawShadow(w, sx(w.x));
     for (const e of w.ents) {
       if (e.kind === "balloon" || e.kind === "farcar" || e.kind === "pothole") continue;
@@ -86,7 +87,7 @@ export class Renderer {
     this.drawParticles(camM, true);
     this.drawCar(w, view, sx(w.x), sy(w.alt), dt);
     this.drawParticles(camM, false);
-    this.drawTexts(camM);
+    this.drawTexts(camM - w.x);
     this.drawSpeedLines(w, view.time);
     if (!w.crashed && !w.god) this.drawWarnings(w, sx, sy, view.time);
     if (dev.hitbox) this.drawHitboxes(w, sx, sy);
@@ -121,6 +122,7 @@ export class Renderer {
       rot = w.crashRot + view.pitch;
       roll = 0;
     }
+    if (w.invuln > 0 || w.crashed) roll = 0;
     if (w.invuln > 0 && Math.floor(view.time * 16) % 2 === 0) c.globalAlpha = 0.45;
 
     c.save();
@@ -261,6 +263,79 @@ export class Renderer {
     c.fillRect(cx - (e.w / 2 + 0.35) * ppm, cy - 0.9 * ppm, 0.12 * ppm, 0.9 * ppm);
     c.fillStyle = "#fff";
     c.fillRect(cx - (e.w / 2 + 0.35) * ppm, cy - 0.65 * ppm, 0.12 * ppm, 0.15 * ppm);
+  }
+
+  private drawRamp(e: Ent, x: number): void {
+    const { c, L } = this;
+    const ppm = L.ppm;
+    const w = e.w * ppm, h = e.h * ppm, y = L.roadY;
+    // shadow on the road
+    c.fillStyle = "rgba(20,25,40,0.25)";
+    c.beginPath();
+    c.ellipse(x + w * 0.6, y + 0.1 * ppm, w * 0.55, 0.25 * ppm, 0, 0, Math.PI * 2);
+    c.fill();
+    // steel frame under the deck
+    c.strokeStyle = "#6b7482";
+    c.lineWidth = Math.max(2, ppm * 0.12);
+    c.beginPath();
+    for (let k = 0.35; k <= 1.0; k += 0.22) {
+      c.moveTo(x + w * k, y);
+      c.lineTo(x + w * k, y - h * k);
+    }
+    c.moveTo(x + w * 0.35, y);
+    c.lineTo(x + w, y - h);
+    c.stroke();
+    // side panel
+    const g = c.createLinearGradient(0, y - h, 0, y);
+    g.addColorStop(0, "#4a90e2");
+    g.addColorStop(1, "#2f6db5");
+    c.fillStyle = g;
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(x + w, y - h);
+    c.lineTo(x + w, y - h + 0.45 * ppm);
+    c.lineTo(x + w * 0.25, y);
+    c.closePath();
+    c.fill();
+    // deck: yellow/black chevrons along the slope
+    c.save();
+    c.beginPath();
+    c.moveTo(x, y);
+    c.lineTo(x + w, y - h);
+    c.lineTo(x + w, y - h + 0.22 * ppm);
+    c.lineTo(x + 0.6 * ppm, y);
+    c.closePath();
+    c.clip();
+    c.fillStyle = "#ffd23f";
+    c.fillRect(x, y - h - 2, w, h + 4);
+    c.fillStyle = "#1f2430";
+    const step = 0.7 * ppm;
+    for (let k = 0; k < w; k += step * 2) {
+      c.beginPath();
+      c.moveTo(x + k, y + 2);
+      c.lineTo(x + k + step, y + 2);
+      c.lineTo(x + k + step * 1.5, y - h - 2);
+      c.lineTo(x + k + step * 0.5, y - h - 2);
+      c.fill();
+    }
+    c.restore();
+    // lip
+    c.fillStyle = "#e9eef5";
+    c.fillRect(x + w - 0.12 * ppm, y - h - 0.05 * ppm, 0.16 * ppm, h + 0.05 * ppm);
+    // arrow board a little before it
+    const ax = x - 3.2 * ppm;
+    c.fillStyle = "#6b7482";
+    c.fillRect(ax - 1.5, y - 1.5 * ppm, 3, 1.5 * ppm);
+    c.fillStyle = "#ffd23f";
+    c.beginPath();
+    c.roundRect(ax - 0.5 * ppm, y - 2.1 * ppm, ppm, 0.7 * ppm, 4);
+    c.fill();
+    c.fillStyle = "#1f2430";
+    c.beginPath();
+    c.moveTo(ax - 0.3 * ppm, y - 1.55 * ppm);
+    c.lineTo(ax + 0.32 * ppm, y - 1.98 * ppm);
+    c.lineTo(ax + 0.32 * ppm, y - 1.55 * ppm);
+    c.fill();
   }
 
   private drawRoadThing(e: Ent, x: number, y: number, t: number): void {
@@ -595,11 +670,13 @@ export class Renderer {
       const pop = k < 0.15 ? 0.6 + (k / 0.15) * 0.5 : 1.1 - Math.min(0.1, (k - 0.15) * 0.3);
       c.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
       c.font = `700 ${Math.round((t.big ? 30 : 20) * pop)}px Fredoka, system-ui, sans-serif`;
+      const tw = c.measureText(t.text).width;
+      const tx = Math.max(tw / 2 + 10, Math.min(L.W - tw / 2 - 10, x));
       c.lineWidth = t.big ? 6 : 4;
       c.strokeStyle = "rgba(20,40,80,0.75)";
-      c.strokeText(t.text, x, y);
+      c.strokeText(t.text, tx, y);
       c.fillStyle = t.col;
-      c.fillText(t.text, x, y);
+      c.fillText(t.text, tx, y);
     }
     c.globalAlpha = 1;
   }

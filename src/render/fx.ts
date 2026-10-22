@@ -14,6 +14,7 @@ export interface P {
   g: number; // gravity
 }
 
+/** x is relative to the car (texts ride along with it); y is world metres. */
 export interface FloatText { x: number; y: number; text: string; col: string; life: number; max: number; big: boolean }
 
 const MAX = 420;

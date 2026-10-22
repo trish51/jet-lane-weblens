@@ -1,7 +1,7 @@
 // spawn.ts — lays the course out ahead of the car, one pattern at a time. Each pattern has its own
 // stretch of road, so hazards never stack into something unfair; difficulty (0..1) grows with
 // distance: shorter gaps, more birds per flock, more drones, combos.
-import { World, type Ent, type Kind } from "./sim";
+import { World, BASE, type Ent, type Kind } from "./sim";
 
 const AHEAD = 70; // metres past the car that are always populated
 
@@ -15,7 +15,7 @@ export const SIZES: Record<Kind, [number, number]> = {
   balloon: [5.6, 8.6],
   fuel: [0.85, 1.05],
   coin: [0.7, 0.7],
-  ramp: [5.5, 1.6],
+  ramp: [7, 2.2],
   farcar: [4.3, 1.55],
 };
 
@@ -63,6 +63,44 @@ const road: Record<string, Pattern> = {
   },
 };
 
+/** A row of coins along a curve: f(t) for t in 0..1 gives [x, y]. */
+function coinPath(w: World, n: number, f: (t: number) => [number, number]): void {
+  for (let i = 0; i < n; i++) {
+    const [x, y] = f(n === 1 ? 0.5 : i / (n - 1));
+    add(w, "coin", x - 0.35, Math.max(0.25, Math.min(w.ceiling - 1.2, y)));
+  }
+}
+
+/** An arc of coins hopping over a stretch of road (x0..x1), peaking at `peak` metres. */
+function coinArc(w: World, x0: number, x1: number, peak: number): void {
+  const n = Math.max(4, Math.round((x1 - x0) / 1.4));
+  coinPath(w, n, (t) => [x0 + (x1 - x0) * t, 0.6 + peak * 4 * t * (1 - t)]);
+}
+
+/** Stunt ramp: coins trace the jump, and sometimes there's something to clear underneath. */
+function ramp(w: World, x: number, d: number): number {
+  const r = add(w, "ramp", x, 0);
+  // predicted flight (cruise speed at that point, no jets)
+  const sp = w.speed;
+  const vy = Math.min(BASE.maxUp + 2, 10 + sp * 0.3);
+  const g = BASE.g * w.veh.gravity;
+  const tAir = (vy + Math.sqrt(vy * vy + 2 * g * r.h)) / g;
+  const x0 = x + r.w;
+  const range = sp * tAir;
+  coinPath(w, Math.round(tAir * 9), (t) => {
+    const tt = t * tAir * 0.92;
+    return [x0 + sp * tt + 1.2, r.h + 0.4 + vy * tt - 0.5 * g * tt * tt];
+  });
+  if (w.rand() < 0.35 + d * 0.5) {
+    // hazards under the jump
+    const k = w.rand();
+    if (k < 0.4) for (let i = 0; i < 3; i++) add(w, "cone", x0 + range * 0.35 + i * 1.4, 0);
+    else if (k < 0.7) add(w, "pothole", x0 + range * 0.4, 0);
+    else add(w, "works", x0 + range * 0.4, 0);
+  }
+  return r.w + range + 4;
+}
+
 const sky: Record<string, Pattern> = {
   birds(w, x, d) {
     const n = 3 + Math.floor(w.rand() * (1 + d * 4));
@@ -90,6 +128,24 @@ const sky: Record<string, Pattern> = {
       add(w, "drone", x + i * 3.2, a, { bob: 0.9 });
     }
     return n * 3.2;
+  },
+  coins(w, x) {
+    const a = between(w, Math.max(2, skyFloor), w.ceiling - 3);
+    const k = w.rand();
+    if (k < 0.35) {
+      const n = 6 + Math.floor(w.rand() * 5);
+      coinPath(w, n, (t) => [x + t * (n - 1) * 1.3, a]);
+      return n * 1.3;
+    }
+    if (k < 0.7) {
+      // a wave
+      coinPath(w, 10, (t) => [x + t * 14, a + Math.sin(t * Math.PI * 2) * 2]);
+      return 14;
+    }
+    // a staircase up: lures you into the sky
+    const lo = Math.max(1, skyFloor - 1);
+    coinPath(w, 9, (t) => [x + t * 13, lo + t * Math.min(9, w.ceiling - 4 - lo)]);
+    return 13;
   },
   balloon(w, x) {
     const a = between(w, skyFloor, Math.max(skyFloor + 0.5, w.ceiling - 10));
@@ -119,7 +175,10 @@ function pick<T>(w: World, items: [T, number][]): T {
 const ROADISH = new Set<Kind>(["cone", "pothole", "works", "traffic"]);
 /** Lowest altitude a sky pattern may use around x (keeps it clear of road hazards below). */
 function floorAt(w: World, x0: number, x1: number): number {
-  for (const e of w.ents) if (ROADISH.has(e.kind) && e.x < x1 + 7 && e.x + e.w > x0 - 7) return 6;
+  for (const e of w.ents) {
+    const tail = e.kind === "ramp" ? 20 : 0; // keep the jump's flight path clear too
+    if ((ROADISH.has(e.kind) || e.kind === "ramp") && e.x < x1 + 7 && e.x + e.w + tail > x0 - 7) return 6.5;
+  }
   return x1 + 7 > w.nextX ? 6 : 2.5; // the road track may still drop something here
 }
 
@@ -137,9 +196,11 @@ export function spawnAhead(w: World): void {
     }
     if (dist < 60) len = road.cones(w, x, 0); // the first thing you meet: a gentle hop
     else {
-      const choices: [Pattern, number][] = [[road.cones, 1.2], [road.pothole, 0.9], [road.works, 0.6 + d * 0.4], [road.traffic, 1]];
+      const choices: [Pattern, number][] = [[road.cones, 1.2], [road.pothole, 0.9], [road.works, 0.6 + d * 0.4], [road.traffic, 1], [ramp, 0.75]];
       if (d > 0.15) choices.push([combo, d * 1.6]);
-      len = pick(w, choices)(w, x, d);
+      const pat = pick(w, choices);
+      len = pat(w, x, d);
+      if (pat !== road.traffic && pat !== ramp && w.rand() < 0.55) coinArc(w, x - 2.5, x + len + 2.5, 2.4 + len * 0.12);
     }
     w.nextX = x + len + (20 - 8 * d) + w.rand() * (12 - 4 * d);
   }
@@ -160,7 +221,7 @@ export function spawnAhead(w: World): void {
       continue;
     }
     skyFloor = floorAt(w, x, x + 10);
-    const choices: [Pattern, number][] = [[sky.birds, 1.3], [sky.drones, 0.7 + d], [sky.balloon, 0.55]];
+    const choices: [Pattern, number][] = [[sky.birds, 1.3], [sky.drones, 0.7 + d], [sky.balloon, 0.55], [sky.coins, 1.3]];
     const len = pick(w, choices)(w, x, d);
     w.skyX = x + len + (15 - 6 * d) + w.rand() * (10 - 3 * d);
   }

@@ -30,7 +30,6 @@ let veh: Vehicle = vehicle(save.vehicle);
 let world = makeWorld(true);
 const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0 };
 let crashShownAt = 0;
-let coachShown = false;
 
 function makeWorld(demo: boolean): World {
   const seed = dev.seed ?? Math.floor(Math.random() * 1e9);
@@ -81,7 +80,7 @@ function startRun(): void {
   setState("play");
   lastDist = -1;
   updateHud(true);
-  coachShown = save.runs === 0 || !coachShown;
+  popMult();
   show("coach", save.runs === 0);
 }
 
@@ -143,6 +142,7 @@ window.addEventListener("keyup", (e) => {
 
 function press(): void {
   hold = true;
+  world.tap();
   if (save.runs === 0) show("coach", false);
 }
 
@@ -199,31 +199,66 @@ function handle(ev: Ev): void {
       if (ev.hard) {
         fx.burst(world.x + v.len * 0.3, 0.2, "spark", 14, 9, "#ffd23f", 0.12, 0.4, 12);
         fx.kick(0.35);
-        fx.text(world.x, v.height + 1.2, "OOF!", "#ffb3b3");
+        fx.text(0, v.height + 1.2, "OOF!", "#ffb3b3");
         sfx.hardLand();
       } else sfx.land();
       break;
     case "fuel":
       fx.burst(ev.x, ev.y, "glint", 12, 6, "#9dffc9", 0.35, 0.6);
       fx.add({ kind: "ring", x: ev.x, y: ev.y, size: 0.4, grow: 6, max: 0.4, col: "#9dffc9" });
-      fx.text(ev.x, ev.y + 1.2, "+JET", "#9dffc9");
+      fx.text(ev.x - world.x, ev.y + 1.2, "+JET", "#9dffc9");
       $("jetMeter").classList.remove("fill");
       void $("jetMeter").offsetWidth;
       $("jetMeter").classList.add("fill");
       sfx.fuel();
       break;
-    case "coin":
+    case "coin": {
       fx.burst(ev.x, ev.y, "glint", 4, 4, "#fff3a0", 0.22, 0.35);
-      sfx.coin();
+      const now = world.time;
+      coinChain = now - lastCoinT < 0.45 ? Math.min(coinChain + 1, 10) : 0;
+      lastCoinT = now;
+      sfx.coin(coinChain);
+      if (ev.n > 1) fx.text(ev.x - world.x, ev.y + 0.8, "+" + ev.n, "#ffe066");
+      break;
+    }
+    case "launch":
+      fx.burst(world.x - v.len * 0.4, 1.2, "dust", 8, 4, "#e1e5ec", 0.4, 0.5);
+      sfx.near();
+      if (!rollHintShown && save.runs < 3) {
+        rollHintShown = true;
+        fx.text(2, world.alt + v.height + 3.2, "DOUBLE-TAP TO ROLL!", "#ffffff", true);
+      }
+      break;
+    case "roll":
+      sfx.roll();
+      break;
+    case "style": {
+      const names = ["", "BARREL ROLL!", "DOUBLE ROLL!", "TRIPLE ROLL!", "QUAD ROLL!"];
+      fx.text(1, world.alt + v.height + 2.6, names[Math.min(4, ev.rolls)] || `${ev.rolls}× ROLL!`, "#ffe066", true);
+      fx.text(1, world.alt + v.height + 1.2, `+${ev.bonus}  ×${ev.mult}`, "#ffffff");
+      fx.burst(world.x, 0.4, "glint", 16, 7, "#ffe066", 0.3, 0.6);
+      fx.add({ kind: "ring", x: world.x, y: world.alt + v.height / 2, size: 0.6, grow: 10, max: 0.45, col: "#ffe066" });
+      fx.kick(0.15);
+      sfx.style(ev.mult);
+      popMult();
+      break;
+    }
+    case "sloppy":
+      fx.text(1, world.alt + v.height + 2, "SLOPPY LANDING", "#ffb3b3", true);
+      fx.burst(world.x + v.len * 0.3, 0.2, "spark", 16, 9, "#ffd23f", 0.12, 0.4, 12);
+      fx.kick(0.4);
+      fx.burst(world.x, 0.1, "dust", 12, 6, "#e1e5ec", 0.35, 0.6);
+      sfx.hardLand();
+      popMult();
       break;
     case "near":
-      fx.text(world.x + 1, world.alt + v.height + 1.4, "CLOSE ONE!", "#bfe6ff");
+      fx.text(1, world.alt + v.height + 1.4, "CLOSE ONE!", "#bfe6ff");
       sfx.near();
       break;
     case "shield":
       fx.burst(ev.x, ev.y, "spark", 22, 10, "#bfe6ff", 0.14, 0.5, 8);
       fx.kick(0.5);
-      fx.text(world.x, world.alt + v.height + 1.4, "SHIELD!", "#bfe6ff", true);
+      fx.text(0, world.alt + v.height + 1.4, "SHIELD!", "#bfe6ff", true);
       sfx.shield();
       break;
     case "empty":
@@ -244,6 +279,18 @@ function handle(ev: Ev): void {
 }
 
 // ------------------------------------------------------------------ HUD
+
+let coinChain = 0, lastCoinT = -9;
+let rollHintShown = false;
+
+function popMult(): void {
+  const el = $("multChip");
+  el.textContent = "×" + world.mult;
+  el.classList.toggle("hidden", world.mult <= 1);
+  el.classList.remove("pop");
+  void el.offsetWidth;
+  el.classList.add("pop");
+}
 
 let lastDist = -1;
 let lastCoins = -1;
@@ -299,8 +346,12 @@ function frame(now: number): void {
 
     // visuals
     const airborne = !world.onGround && !world.crashed;
-    const targetPitch = airborne ? Math.max(-0.55, Math.min(0.5, Math.atan2(world.vy, world.speed) * 0.85)) : 0;
+    const targetPitch = airborne ? Math.max(-0.55, Math.min(0.5, Math.atan2(world.vy, world.speed) * 0.85)) : world.groundPitch;
     view.pitch += (targetPitch - view.pitch) * Math.min(1, dt * 10);
+    // ease each turn of the roll (snappy in the middle, settles at the end)
+    const turns = world.roll / (Math.PI * 2);
+    const k = Math.floor(turns), f = turns - k;
+    view.roll = (k + f * f * (3 - 2 * f)) * Math.PI * 2;
     view.wheelRot += world.speed * dt * (world.onGround ? 1 : 0.6);
     view.jetLevel += ((world.thrusting ? 1 : 0) - view.jetLevel) * Math.min(1, dt * (world.thrusting ? 18 : 8));
 

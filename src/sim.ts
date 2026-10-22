@@ -16,6 +16,12 @@ export const BASE = {
   vMax: 26, // speed it approaches far down the road
   vRamp: 2400, // metres to get most of the way there
   hardLand: -15.5, // vy (m/s) below which a landing is hard
+  rollTime: 0.62, // seconds per barrel roll
+  rollMinAlt: 1.1, // metres off the road before a double-tap rolls
+  doubleTap: 0.33, // seconds between the two taps
+  cleanLand: 0.92, // radians: a landing flatter than this after a roll is clean
+  crashLand: 1.2, // radians: steeper than this after a roll is a crash (barely reachable: mostly a speed loss)
+  maxMult: 6,
 };
 
 export type Kind =
@@ -43,7 +49,9 @@ export interface Ent {
 export type Ev =
   | { t: "liftoff" } | { t: "land"; hard: boolean } | { t: "fuel"; x: number; y: number }
   | { t: "crash"; x: number; y: number; kind: Kind } | { t: "shield"; x: number; y: number }
-  | { t: "near"; x: number; y: number } | { t: "empty" } | { t: "coin"; x: number; y: number };
+  | { t: "near"; x: number; y: number } | { t: "empty" } | { t: "coin"; x: number; y: number; n: number }
+  | { t: "launch" } | { t: "roll" }
+  | { t: "style"; rolls: number; mult: number; bonus: number } | { t: "sloppy"; rolls: number };
 
 export interface Box { x0: number; x1: number; y0: number; y1: number }
 
@@ -78,6 +86,16 @@ export class World {
   spin = 0; // crash tumble (rad/s)
   crashRot = 0;
   airTime = 0;
+  /** barrel roll: angle runs 0 -> rollTarget (a multiple of 2π) */
+  roll = 0;
+  rollTarget = 0;
+  rollsThisAir = 0;
+  lastTap = -9;
+  mult = 1;
+  styleCoins = 0;
+  bestCombo = 0;
+  groundPitch = 0;
+  onRamp = false;
   ceiling = 26; // metres; main.ts sets it from the layout
   ents: Ent[] = [];
   events: Ev[] = [];
@@ -149,7 +167,9 @@ export class World {
       this.vy += BASE.thrust * v.thrust * dt;
       if (this.onGround) {
         this.onGround = false;
+        this.onRamp = false;
         this.airTime = 0;
+        this.rollsThisAir = 0;
         this.events.push({ t: "liftoff" });
       }
     }
@@ -163,22 +183,106 @@ export class World {
         this.alt = top;
         if (this.vy > 0) this.vy = 0;
       }
-      if (this.alt <= 0) {
-        this.alt = 0;
-        const hard = this.vy < BASE.hardLand;
-        if (hard) this.speed *= 0.8;
-        this.vy = 0;
-        this.onGround = true;
-        this.events.push({ t: "land", hard });
+      // the roll
+      if (this.roll < this.rollTarget) this.roll = Math.min(this.rollTarget, this.roll + (dt * Math.PI * 2) / BASE.rollTime);
+      const g = this.groundAt(this.x);
+      if (this.alt <= g) {
+        this.alt = g;
+        this.land();
+        if (this.crashed) return;
       }
     } else {
-      this.vy = 0;
-      this.fuel = Math.min(1, this.fuel + dt * BASE.recharge * v.recharge);
+      // on the road (or riding up a ramp)
+      const g = this.groundAt(this.x);
+      if (this.onRamp && g === 0) {
+        // off the lip: launch
+        this.onRamp = false;
+        this.onGround = false;
+        this.airTime = 0;
+        this.vy = Math.min(BASE.maxUp + 2, 10 + this.speed * 0.3);
+        this.events.push({ t: "launch" });
+      } else {
+        this.onRamp = g > 0;
+        this.alt = g;
+        this.vy = 0;
+        this.fuel = Math.min(1, this.fuel + dt * BASE.recharge * v.recharge);
+      }
     }
+    this.groundPitch = this.onGround && this.onRamp ? this.rampAngle() : 0;
 
     this.moveEnts(dt);
     spawnAhead(this);
     this.collide();
+  }
+
+  /** Height of the surface under x: 0, or a ramp's slope. */
+  groundAt(x: number): number {
+    for (const e of this.ents) if (e.kind === "ramp" && x >= e.x && x < e.x + e.w) return ((x - e.x) / e.w) * e.h;
+    return 0;
+  }
+
+  private rampAngle(): number {
+    for (const e of this.ents) if (e.kind === "ramp" && this.x >= e.x && this.x < e.x + e.w) return Math.atan2(e.h, e.w);
+    return 0;
+  }
+
+  /** Called on every press (main.ts). Two presses close together in the air start a barrel roll. */
+  tap(): void {
+    if (this.crashed) return;
+    const t = this.time;
+    if (!this.onGround && this.alt > BASE.rollMinAlt && t - this.lastTap < BASE.doubleTap) {
+      this.rollTarget += Math.PI * 2;
+      this.rollsThisAir++;
+      this.lastTap = -9; // a third tap doesn't chain off the same pair
+      this.events.push({ t: "roll" });
+      return;
+    }
+    this.lastTap = t;
+  }
+
+  get rolling(): boolean {
+    return this.roll < this.rollTarget;
+  }
+
+  private land(): void {
+    const v = this.veh;
+    const angle = Math.atan2(-this.vy, this.speed); // how steeply we come down
+    const rolls = this.rollsThisAir;
+    const left = this.rollTarget - this.roll;
+    const vy = this.vy;
+    this.vy = 0;
+    this.onGround = true;
+    if (rolls > 0) {
+      // nearly round: let it finish (forgiving); otherwise we land on the side or roof
+      if (left > Math.PI * 2 * 0.14 && !this.god) {
+        this.crash(null);
+        return;
+      }
+      this.roll = this.rollTarget = 0;
+      this.rollsThisAir = 0;
+      if (angle > BASE.crashLand && !this.god) {
+        this.crash(null);
+        return;
+      }
+      if (angle <= BASE.cleanLand) {
+        this.mult = Math.min(BASE.maxMult, this.mult + rolls);
+        const bonus = Math.round(3 * rolls * this.mult * v.coinMult);
+        this.coins += bonus;
+        this.styleCoins += bonus;
+        this.bestCombo = Math.max(this.bestCombo, this.mult);
+        this.events.push({ t: "style", rolls, mult: this.mult, bonus });
+        this.events.push({ t: "land", hard: false });
+      } else {
+        this.speed *= 0.72;
+        this.mult = 1;
+        this.events.push({ t: "sloppy", rolls });
+      }
+      return;
+    }
+    this.roll = this.rollTarget = 0;
+    const hard = vy < BASE.hardLand;
+    if (hard) this.speed *= 0.85;
+    this.events.push({ t: "land", hard });
   }
 
   private moveEnts(dt: number): void {
@@ -236,8 +340,9 @@ export class World {
       if (e.kind === "coin") {
         if (hit) {
           e.dead = true;
-          this.coins += 1;
-          this.events.push({ t: "coin", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+          const n = Math.max(1, Math.round(this.mult * this.veh.coinMult));
+          this.coins += n;
+          this.events.push({ t: "coin", x: e.x + e.w / 2, y: e.y + e.h / 2, n });
         }
         continue;
       }
@@ -248,6 +353,7 @@ export class World {
           this.invuln = 1.2;
           e.dead = true;
           this.speed *= 0.75;
+          this.mult = 1;
           this.events.push({ t: "shield", x: e.x + e.w / 2, y: e.y + e.h / 2 });
           continue;
         }
