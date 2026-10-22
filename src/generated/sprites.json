@@ -1,1 +1,4 @@
-{ "sprites": {} }
+{
+ "pxPerM": 44,
+ "sprites": {}
+}

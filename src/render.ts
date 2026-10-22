@@ -16,6 +16,7 @@ export interface View {
   wheelRot: number;
   time: number;
   jetLevel: number; // 0..1 smoothed flame size
+  best: number; // the player's best distance (metres): a flag stands there
 }
 
 export class Renderer {
@@ -65,6 +66,7 @@ export class Renderer {
     const sy = (y: number) => L.roadY - y * ppm;
 
     // far-lane traffic (scenery), then road-level hazards, then shadows
+    this.drawMarkers(w, view, sx);
     for (const e of w.ents) if (e.kind === "farcar") this.drawFarCar(e, sx(e.x));
     for (const e of w.ents) if (e.kind === "pothole") this.drawPothole(e, sx(e.x));
     for (const e of w.ents) if (e.kind === "ramp") this.drawRamp(e, sx(e.x));
@@ -87,7 +89,7 @@ export class Renderer {
     this.drawParticles(camM, true);
     this.drawCar(w, view, sx(w.x), sy(w.alt), dt);
     this.drawParticles(camM, false);
-    this.drawTexts(camM - w.x);
+    this.drawTexts(camM, w.x);
     this.drawSpeedLines(w, view.time);
     if (!w.crashed && !w.god) this.drawWarnings(w, sx, sy, view.time);
     if (dev.hitbox) this.drawHitboxes(w, sx, sy);
@@ -207,8 +209,8 @@ export class Renderer {
       c.fillStyle = og;
       c.beginPath();
       c.moveTo(0, -W * 1.6);
-      c.quadraticCurveTo(L * 0.6, -W * 1.9, L * 1.3, 0);
-      c.quadraticCurveTo(L * 0.6, W * 1.9, 0, W * 1.6);
+      c.quadraticCurveTo(L * 0.25, -W * 2.1, L * 1.3, 0);
+      c.quadraticCurveTo(L * 0.25, W * 2.1, 0, W * 1.6);
       c.fill();
       // core
       const g = c.createLinearGradient(0, 0, L, 0);
@@ -219,14 +221,64 @@ export class Renderer {
       c.fillStyle = g;
       c.beginPath();
       c.moveTo(0, -W);
-      c.quadraticCurveTo(L * 0.5, -W * 1.15, L, 0);
-      c.quadraticCurveTo(L * 0.5, W * 1.15, 0, W);
+      c.quadraticCurveTo(L * 0.22, -W * 1.35, L, 0);
+      c.quadraticCurveTo(L * 0.22, W * 1.35, 0, W);
       c.fill();
       c.restore();
     }
   }
 
   // ------------------------------------------------------------------ obstacles
+
+  /** Distance boards every 100 m on the far verge, and a flag at the player's best. */
+  private drawMarkers(w: World, view: View, sx: (x: number) => number): void {
+    const { c, L } = this;
+    const ppm = L.ppm;
+    const yb = L.roadY + ROAD.far * ppm - 0.1 * ppm;
+    const m0 = Math.floor((w.x - w.startX - 20) / 100) * 100;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    for (let m = Math.max(100, m0); m < m0 + 300; m += 100) {
+      const x = sx(w.startX + m);
+      if (x < -60 || x > L.W + 60) continue;
+      c.fillStyle = "#7d8796";
+      c.fillRect(x - 1.5, yb - 1.6 * ppm, 3, 1.6 * ppm);
+      c.fillStyle = "#1e7a46";
+      c.beginPath();
+      c.roundRect(x - 1.1 * ppm, yb - 2.5 * ppm, 2.2 * ppm, 1.0 * ppm, 4);
+      c.fill();
+      c.strokeStyle = "#fff";
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.roundRect(x - 1.1 * ppm + 2.5, yb - 2.5 * ppm + 2.5, 2.2 * ppm - 5, 1.0 * ppm - 5, 3);
+      c.stroke();
+      c.fillStyle = "#fff";
+      c.font = `700 ${Math.round(ppm * 0.62)}px Fredoka, system-ui, sans-serif`;
+      c.fillText(`${m} m`, x, yb - 2.0 * ppm + 1);
+    }
+    if (view.best > 0) {
+      const x = sx(w.startX + view.best);
+      if (x > -80 && x < L.W + 80) {
+        const top = L.roadY - 5.2 * ppm;
+        c.fillStyle = "#e9eef5";
+        c.fillRect(x - 2, top, 4, L.roadY + ROAD.near * ppm - top);
+        // chequered banner
+        const bw = 2.6 * ppm, bh = 1.3 * ppm, sq = bh / 3;
+        const wave = Math.sin(view.time * 4) * 3;
+        for (let i = 0; i < Math.ceil(bw / sq); i++) for (let j = 0; j < 3; j++) {
+          c.fillStyle = (i + j) % 2 ? "#14315c" : "#ffffff";
+          c.fillRect(x + 2 + i * sq, top + j * sq + wave * (i / 6), sq + 0.5, sq + 0.5);
+        }
+        c.fillStyle = "#ef2b36";
+        c.beginPath();
+        c.roundRect(x + 2, top + bh + 4 + wave * 0.5, bw, 0.8 * ppm, 4);
+        c.fill();
+        c.fillStyle = "#fff";
+        c.font = `700 ${Math.round(ppm * 0.6)}px Fredoka, system-ui, sans-serif`;
+        c.fillText("YOUR BEST", x + 2 + bw / 2, top + bh + 4 + wave * 0.5 + 0.4 * ppm);
+      }
+    }
+  }
 
   private drawFarCar(e: Ent, x: number): void {
     const { c, L } = this;
@@ -660,13 +712,13 @@ export class Renderer {
     c.globalAlpha = 1;
   }
 
-  private drawTexts(camM: number): void {
+  private drawTexts(camM: number, carX: number): void {
     const { c, L } = this;
     c.textAlign = "center";
     c.textBaseline = "middle";
     for (const t of this.fx.texts) {
       const k = t.life / t.max;
-      const x = (t.x - camM) * L.ppm, y = L.roadY - t.y * L.ppm;
+      const x = (t.x + (t.abs ? 0 : carX) - camM) * L.ppm, y = L.roadY - t.y * L.ppm;
       const pop = k < 0.15 ? 0.6 + (k / 0.15) * 0.5 : 1.1 - Math.min(0.1, (k - 0.15) * 0.3);
       c.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
       c.font = `700 ${Math.round((t.big ? 30 : 20) * pop)}px Fredoka, system-ui, sans-serif`;

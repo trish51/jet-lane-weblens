@@ -181,8 +181,8 @@ export class Garage {
         c.fillStyle = fg;
         c.beginPath();
         c.moveTo(0, -0.18 * ppm);
-        c.quadraticCurveTo(L * 0.5, -0.22 * ppm, L, 0);
-        c.quadraticCurveTo(L * 0.5, 0.22 * ppm, 0, 0.18 * ppm);
+        c.quadraticCurveTo(L * 0.22, -0.26 * ppm, L, 0);
+        c.quadraticCurveTo(L * 0.22, 0.26 * ppm, 0, 0.18 * ppm);
         c.fill();
         c.restore();
       }

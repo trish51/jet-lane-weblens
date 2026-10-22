@@ -10,7 +10,7 @@ export const BASE = {
   maxUp: 12.5,
   maxDown: -21,
   tank: 3.4, // seconds of jet on a full tank
-  recharge: 0.42, // tanks per second while driving on the road
+  recharge: 0.5, // tanks per second while driving on the road
   fuelPickup: 0.5, // tanks per canister
   v0: 12.5, // starting speed, m/s
   vMax: 26, // speed it approaches far down the road
@@ -383,33 +383,62 @@ export class World {
   }
 }
 
-/** Dev autopilot (recordings and soak tests): pick a safe altitude a little way ahead and steer to it. */
+/** Where an entity will be `t` seconds from now (its own motion and bob). */
+function entAt(e: Ent, t: number): Ent {
+  const y = e.bob ? e.baseY + Math.sin((e.phase + t) * (e.kind === "balloon" ? 0.7 : 1.8) + e.v * 6) * e.bob : e.y;
+  return { ...e, x: e.x + e.vx * t, y };
+}
+
+/**
+ * Dev autopilot (attract mode, recordings, soak tests). Tries "hold for k × 0.1 s, then let go"
+ * for k = 0..12, simulating 1.5 s ahead, and takes the first plan that hits nothing.
+ */
 export function autopilot(w: World): boolean {
-  const look0 = w.x - 1;
-  const look1 = w.x + 6 + w.speed * 0.9;
-  const blocked: [number, number][] = [];
-  let fuelY: number | null = null;
-  for (const e of w.ents) {
-    if (e.x > look1 || e.x + e.w < look0) continue;
-    if (e.kind === "fuel" && w.fuel < 0.7) fuelY = e.y;
-    if (e.kind === "fuel" || e.kind === "coin" || e.kind === "farcar" || e.kind === "ramp") continue;
-    for (const h of World.hitBoxes(e)) blocked.push([h.y0 - w.veh.height - 0.9, h.y1 + 0.9]);
-  }
-  const free = (a: number) => a >= 0 && a <= w.ceiling - w.veh.height && !blocked.some(([lo, hi]) => a > lo && a < hi);
-  let target = fuelY ?? 0;
-  if (!free(target)) {
-    let best = Infinity;
-    for (let a = 0; a < w.ceiling; a += 0.5) {
-      if (!free(a)) continue;
-      const cost = Math.abs(a - w.alt) + a * 0.15;
-      if (cost < best) {
-        best = cost;
-        target = a;
+  const v = w.veh;
+  const hz = 1.5, dt = 1 / 30;
+  const threats = w.ents.filter((e) => e.kind !== "fuel" && e.kind !== "coin" && e.kind !== "farcar" && e.kind !== "ramp" && e.x < w.x + w.speed * hz + 8 && e.x + e.w > w.x - v.len);
+  const ramps = w.ents.filter((e) => e.kind === "ramp");
+  const ground = (x: number) => {
+    for (const r of ramps) if (x >= r.x && x < r.x + r.w) return ((x - r.x) / r.w) * r.h;
+    return 0;
+  };
+  const score = (k: number): number => {
+    let x = w.x, alt = w.alt, vy = w.vy, fuel = w.fuel, onG = w.onGround;
+    for (let t = 0; t < hz; t += dt) {
+      const holding = t < k * 0.1 && fuel > 0;
+      if (holding) {
+        fuel -= dt / (BASE.tank * v.tank);
+        vy += BASE.thrust * v.thrust * dt;
+        onG = false;
+      }
+      if (!onG) {
+        vy = Math.max(BASE.maxDown, Math.min(BASE.maxUp, vy - BASE.g * v.gravity * dt));
+        alt = Math.min(w.ceiling - v.height, alt + vy * dt);
+        if (alt <= ground(x)) {
+          alt = ground(x);
+          onG = true;
+          vy = 0;
+        }
+      } else alt = ground(x);
+      x += w.speed * dt;
+      const c = { x0: x - v.len / 2 + 0.2, x1: x + v.len / 2 - 0.2, y0: alt, y1: alt + v.height };
+      for (const e0 of threats) {
+        const e = entAt(e0, t);
+        for (const h of World.hitBoxes(e)) {
+          const m = 0.35;
+          if (e.kind === "pothole") {
+            if (onG && c.x1 > h.x0 && c.x0 < h.x1) return t;
+          } else if (c.x1 > h.x0 - m && c.x0 < h.x1 + m && c.y1 > h.y0 - m && c.y0 < h.y1 + m) return t;
+        }
       }
     }
+    return 99;
+  };
+  let bestK = 0, bestT = -1;
+  for (let k = 0; k <= 12; k++) {
+    const t = score(k);
+    if (t === 99) return k > 0;
+    if (t > bestT) { bestT = t; bestK = k; }
   }
-  // hold if below target (with a lead on velocity), or to cushion a hard landing
-  const lead = w.alt + w.vy * 0.28;
-  if (target > 0.1) return lead < target;
-  return w.vy < -11 && w.alt < 3;
+  return bestK > 0;
 }

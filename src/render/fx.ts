@@ -14,8 +14,8 @@ export interface P {
   g: number; // gravity
 }
 
-/** x is relative to the car (texts ride along with it); y is world metres. */
-export interface FloatText { x: number; y: number; text: string; col: string; life: number; max: number; big: boolean }
+/** x is relative to the car (texts ride along with it) unless `abs`; y is world metres. */
+export interface FloatText { abs: boolean; x: number; y: number; text: string; col: string; life: number; max: number; big: boolean }
 
 const MAX = 420;
 
@@ -30,8 +30,8 @@ export class Fx {
     this.ps.push({ vx: 0, vy: 0, life: 0, max: 0.6, size: 0.3, grow: 0, col: "#fff", rot: 0, vr: 0, g: 0, ...p });
   }
 
-  text(x: number, y: number, text: string, col = "#fff", big = false): void {
-    this.texts.push({ x, y, text, col, life: 0, max: big ? 1.3 : 0.9, big });
+  text(x: number, y: number, text: string, col = "#fff", big = false, abs = false): void {
+    this.texts.push({ abs, x, y, text, col, life: 0, max: big ? 1.3 : abs ? 0.6 : 0.9, big });
   }
 
   burst(x: number, y: number, kind: PKind, n: number, speed: number, col: string, size = 0.2, life = 0.6, g = 0): void {

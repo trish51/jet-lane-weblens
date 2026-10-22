@@ -334,7 +334,7 @@ export function vehicleArt(v: Vehicle, ppm: number): VehArt {
     const w = v.len, h = (v.len * meta.h) / meta.w;
     art = {
       side: img, roof, under, ox: 0, oy: 0, cw: w, ch: h, wheels: [], wheelArt, sprite: true,
-      nozzles: [{ x: 0.05, y: Math.min(0.7, h * 0.35) }],
+      nozzles: [meta.nozzle ? { x: meta.nozzle[0] * w, y: meta.nozzle[1] * h } : { x: 0.05, y: Math.min(0.7, h * 0.35) }],
     };
   } else {
     art = {

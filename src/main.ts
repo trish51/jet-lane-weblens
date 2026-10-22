@@ -37,7 +37,9 @@ const garage = new Garage($("garageCanvas") as HTMLCanvasElement, {
 
 let veh: Vehicle = vehicle("hero");
 let world = makeWorld(true);
-const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0 };
+const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0, best: 0 };
+let bestAnnounced = false;
+let apOn = dev.autopilot; // test builds: recordings switch it off to end a run
 let crashAt = 0;
 let runNear = 0;
 let runRolls = 0;
@@ -103,6 +105,8 @@ async function startRun(): Promise<void> {
   hold = false;
   pointers.clear();
   runNear = runRolls = 0;
+  view.best = save.best;
+  bestAnnounced = save.best === 0;
   setState("play");
   lastDist = lastCoins = -1;
   updateHud(true);
@@ -113,6 +117,7 @@ async function startRun(): Promise<void> {
 }
 
 function goHome(): void {
+  view.best = 0;
   veh = vehicle(save.selected);
   world = makeWorld(true);
   fx.clear();
@@ -350,10 +355,11 @@ function handle(ev: Ev): void {
       coinChain = now - lastCoinT < 0.45 ? Math.min(coinChain + 1, 10) : 0;
       lastCoinT = now;
       sfx.coin(coinChain);
-      if (ev.n > 1) fx.text(ev.x - world.x, ev.y + 0.8, "+" + ev.n, "#ffe066");
+      if (ev.n > 1) fx.text(ev.x, ev.y + 0.8, "+" + ev.n, "#ffe066", false, true);
       break;
     }
     case "launch":
+      if (apOn) setTimeout(() => { world.tap(); world.tap(); }, 140);
       fx.burst(world.x - v.len * 0.4, 1.2, "dust", 8, 4, "#e1e5ec", 0.4, 0.5);
       sfx.near();
       if (!rollHintShown && save.stats.rolls < 3) {
@@ -446,6 +452,13 @@ function updateHud(force = false): void {
     $("distNum").textContent = String(d);
     const bl = $("bestLine");
     const beat = save.best > 0 && d > save.best;
+    if (beat && !bestAnnounced) {
+      bestAnnounced = true;
+      fx.text(2, world.alt + world.veh.height + 3, "NEW BEST!", "#ffe066", true);
+      fx.burst(world.x + 2, world.alt + 2, "glint", 18, 8, "#ffe066", 0.3, 0.7);
+      sfx.best();
+      cam.mood("bounce");
+    }
     bl.textContent = beat ? "NEW BEST!" : `BEST ${save.best} m`;
     bl.classList.toggle("beat", beat);
   }
@@ -479,7 +492,7 @@ function frame(now: number): void {
 
   const live = state === "play" || state === "home" || state === "over" || state === "help";
   if (live) {
-    world.hold = state === "home" || state === "help" || (dev.autopilot && state === "play") ? autopilot(world) : state === "play" && hold;
+    world.hold = state === "home" || state === "help" || (apOn && state === "play") ? autopilot(world) : state === "play" && hold;
     acc += dt;
     while (acc >= STEP) {
       world.step(STEP);
@@ -563,6 +576,9 @@ async function boot(): Promise<void> {
     start: () => void startRun(),
     setHold: (h: boolean) => { hold = h; },
     press,
+    autopilot: (on: boolean) => { apOn = DEV_TOOLS && on; },
+    // test builds only: the Lens icon renderer (scripts/make_icon.mjs)
+    icon: DEV_TOOLS ? async (cv: HTMLCanvasElement) => (await import("./icon")).drawIcon(cv) : undefined,
   };
 }
 void boot();
