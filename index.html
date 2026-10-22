@@ -19,7 +19,8 @@
           <div class="dist"><b id="distNum">0</b><span>m</span></div>
           <div id="bestLine" class="best-line">BEST 0 m</div>
         </div>
-        <div id="camSlot" class="cam-slot"></div>
+        <!-- Pilot cam: the player's Bitmoji (or Ace) in a cockpit-camera frame -->
+        <div id="pilotCam" class="pilot-cam"></div>
       </div>
       <div class="hud-row">
         <div class="coin-chip"><i class="coin-ico"></i><b id="coinNum">0</b></div>
@@ -28,7 +29,10 @@
           <div class="jet-bar"><i id="jetFill"></i></div>
         </div>
       </div>
-      <div id="multChip" class="mult-chip hidden">×1</div>
+      <div class="hud-chips">
+        <div id="multChip" class="mult-chip hidden">×1</div>
+        <div id="shieldChip" class="shield-chip hidden"><i></i><b>SHIELD</b></div>
+      </div>
       <div id="coach" class="coach hidden">
         <div class="finger"></div>
         <div class="coach-text"><b>HOLD</b> to fire the jets</div>
@@ -37,22 +41,70 @@
 
     <!-- HOME -->
     <section id="home" class="screen home">
+      <div class="home-icons">
+        <button id="helpBtn" class="icon-btn" aria-label="How to play"><b class="q">?</b></button>
+        <button id="muteBtn" class="icon-btn" aria-label="Sound on or off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg></button>
+      </div>
       <h1 class="logo" aria-label="Jet Lane">
         <span class="l1">JET</span>
         <span class="l2">LANE</span>
       </h1>
       <p class="tagline">Hold to fly. Dodge everything.</p>
       <div class="home-actions">
+        <div class="home-stats">
+          <span>Best <b id="homeBestNum">0</b> m</span>
+          <span><i class="coin-ico"></i> <b id="homeCoins">0</b></span>
+        </div>
         <button id="playBtn" class="btn big pulse">PLAY</button>
         <div class="btn-row">
-          <button id="garageBtn" class="btn small alt">Garage</button>
+          <button id="garageBtn" class="btn small sun">Garage<i id="garageBadge" class="badge hidden">NEW</i></button>
           <button id="boardBtn" class="btn small alt">Leaderboard</button>
         </div>
-        <div id="homeBest" class="home-best">Best: <b id="homeBestNum">0</b> m</div>
       </div>
+      <!-- Bottom strip: Snapchat's Lens carousel covers it while people browse Lenses, so only
+           secondary info lives here. -->
       <div class="home-foot">
         <div id="homeStatus" class="status-line hidden"></div>
         <div id="buildTag" class="build-tag hidden"></div>
+      </div>
+    </section>
+
+    <!-- GARAGE -->
+    <section id="garage" class="screen garage hidden">
+      <div class="garage-top">
+        <button id="garageBack" class="icon-btn" aria-label="Back">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="garage-title">GARAGE</div>
+        <div class="coin-chip"><i class="coin-ico"></i><b id="garageCoins">0</b></div>
+      </div>
+      <div class="garage-stage">
+        <canvas id="garageCanvas" aria-label="Vehicle preview"></canvas>
+        <button id="garagePrev" class="icon-btn nav prev" aria-label="Previous vehicle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button id="garageNext" class="icon-btn nav next" aria-label="Next vehicle"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div id="garageLock" class="lock hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="2.6" fill="none"/></svg></div>
+      </div>
+      <div id="garageDots" class="dots"></div>
+      <div class="garage-card">
+        <div id="vehName" class="veh-name">Rosso Jet</div>
+        <div id="vehBlurb" class="veh-blurb"></div>
+        <div id="vehPerks" class="perks"></div>
+        <div id="vehStats" class="stats"></div>
+        <button id="garageAction" class="btn">Selected ✓</button>
+      </div>
+    </section>
+
+    <!-- HOW TO PLAY -->
+    <section id="help" class="screen dim hidden">
+      <div class="panel help">
+        <div class="tag">HOW TO PLAY</div>
+        <div class="howto">
+          <div class="how"><i class="hi hold"></i><div><b>Hold</b> anywhere to fire the jets. Let go to fall.</div></div>
+          <div class="how"><i class="hi jet"></i><div>The <b>JET</b> meter refills on the road. Grab green canisters for more.</div></div>
+          <div class="how"><i class="hi roll"></i><div><b>Double-tap</b> in the air to barrel roll. Land level for bonus coins and a multiplier.</div></div>
+          <div class="how"><i class="hi coin"></i><div>Spend coins in the <b>Garage</b> on new rides.</div></div>
+        </div>
+        <button id="helpClose" class="btn">Got it!</button>
       </div>
     </section>
 
@@ -68,15 +120,27 @@
     <!-- GAME OVER -->
     <section id="over" class="screen dim hidden">
       <div class="panel over">
+        <button id="overHomeBtn" class="icon-btn corner" aria-label="Home">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11 12 4l8.5 7M6 9.5V19a1 1 0 0 0 1 1h3.5v-5h3v5H17a1 1 0 0 0 1-1V9.5" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div id="overFace" class="over-face"></div>
         <div id="overTitle" class="tag">CRASHED!</div>
         <div class="over-dist"><b id="overDist">0</b><span>m</span></div>
         <div id="overBest" class="over-best">Best 0 m</div>
         <div class="chips">
-          <span class="chip"><i class="coin-ico"></i> <b id="overCoins">0</b></span>
+          <span class="chip"><i class="coin-ico"></i> <b id="overCoins">+0</b></span>
+          <span id="overCombo" class="chip">Best combo ×1</span>
+        </div>
+        <div id="nextUnlock" class="next-unlock hidden">
+          <div class="nu-line"><span id="nuName">Zip Scoot</span><b id="nuCount">0 / 150</b></div>
+          <div class="nu-bar"><i id="nuFill"></i></div>
         </div>
         <div id="overStatus" class="status-line hidden"></div>
         <button id="retryBtn" class="btn">Again!</button>
-        <button id="overHomeBtn" class="btn alt small">Home</button>
+        <div class="btn-row">
+          <button id="overGarageBtn" class="btn small sun">Garage</button>
+          <button id="overBoardBtn" class="btn small alt">Leaderboard</button>
+        </div>
       </div>
     </section>
 

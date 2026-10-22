@@ -214,11 +214,14 @@ const SIDES: Record<VehicleId, SideSpec> = {
       // serving window
       c.fillStyle = "#3a2618"; c.beginPath(); c.roundRect(0.6, 0.95, 2.1, 0.62, 0.08); c.fill();
       c.fillStyle = "#ffe08a"; c.fillRect(0.6, 0.95, 2.1, 0.08);
-      // giant cone on the roof (an original prop)
-      c.fillStyle = "#d9a066"; poly(c, [1.55, 2.2, 2.05, 2.2, 1.8, 2.25 - 0.0]); c.fill();
-      c.fillStyle = "#d9a066"; poly(c, [1.5, 2.2, 2.1, 2.2, 1.8, 1.95 + 0.25]); c.fill();
-      c.fillStyle = v.accent; c.beginPath(); c.arc(1.8, 2.33, 0.2, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#ff7aa8"; c.beginPath(); c.arc(1.72, 2.4, 0.08, 0, Math.PI * 2); c.fill();
+      // giant cone on the roof (an original prop): wafer cone, two scoops, a cherry
+      c.fillStyle = "#d9a066";
+      poly(c, [1.58, 2.58, 2.02, 2.58, 1.8, 2.2]); c.fill();
+      c.strokeStyle = "#b07a3e"; c.lineWidth = 0.03;
+      c.beginPath(); c.moveTo(1.68, 2.56); c.lineTo(1.86, 2.3); c.moveTo(1.92, 2.56); c.lineTo(1.74, 2.3); c.stroke();
+      c.fillStyle = "#f6a6c8"; c.beginPath(); c.arc(1.8, 2.66, 0.2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = v.accent; c.beginPath(); c.arc(1.8, 2.86, 0.16, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#e8262f"; c.beginPath(); c.arc(1.84, 3.04, 0.06, 0, Math.PI * 2); c.fill();
       c.fillStyle = glass(c, 1.0, 1.6);
       smooth(c, [3.5, 1.0, 3.5, 1.55, 4.15, 1.55, 4.65, 1.05]); c.fill();
       c.fillStyle = "#fff6c9"; c.fillRect(4.68, 0.6, 0.08, 0.2);

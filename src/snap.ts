@@ -52,7 +52,8 @@ export async function loadSave<T>(): Promise<T | null> {
   } catch {
     /* ignore */
   }
-  if (!has("storage")) {
+  // The desktop stub's storage is an in-memory map that's gone on reload: use the local mirror.
+  if (!has("storage") || snapchat.isStub) {
     storageStatus = "local only";
     return local;
   }

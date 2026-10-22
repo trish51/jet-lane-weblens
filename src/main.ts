@@ -1,35 +1,46 @@
-// main.ts — game flow, input, HUD and the frame loop.
+// main.ts — game flow, input, HUD, menus and the frame loop.
 import "@fontsource/fredoka/500.css";
 import "@fontsource/fredoka/600.css";
 import "@fontsource/fredoka/700.css";
 import "@fontsource/nunito/700.css";
 import "@fontsource/nunito/800.css";
+import "@fontsource/nunito/900.css";
 import "./style.css";
 import { World, autopilot, BASE, type Ev } from "./sim";
 import { Renderer, type View } from "./render";
 import { Fx } from "./render/fx";
 import { VEHICLES, vehicle, type Vehicle } from "./vehicles";
 import { loadSprites } from "./sprites";
-import { dev, debugOn, BUILD } from "./config";
-import { unlockAudio, suspendAudio, resumeAudio, jet as jetSound, engine, sfx } from "./audio";
+import { dev, debugOn, BUILD, DEV_TOOLS } from "./config";
+import { unlockAudio, suspendAudio, resumeAudio, jet as jetSound, engine, sfx, setMuted, isMuted } from "./audio";
+import * as snap from "./snap";
+import { save, loadSave, persist, saveReady } from "./save";
+import { Garage } from "./garage";
+import { PilotCam } from "./pilotcam";
 
 const $ = (id: string) => document.getElementById(id)!;
 if (dev.inset) document.documentElement.style.setProperty("--dev-inset", dev.inset + "px");
 if (dev.carousel) $("carouselOverlay").classList.remove("hidden");
 
-type State = "home" | "play" | "paused" | "over";
+type State = "home" | "garage" | "help" | "play" | "paused" | "over";
 let state: State = "home";
 
 const fx = new Fx();
 const canvas = $("game") as HTMLCanvasElement;
 const R = new Renderer(canvas, fx);
-let W = 0, H = 0;
+const cam = new PilotCam($("pilotCam"));
+cam.attach($("overFace"));
+const garage = new Garage($("garageCanvas") as HTMLCanvasElement, {
+  name: $("vehName"), blurb: $("vehBlurb"), stats: $("vehStats"), perks: $("vehPerks"),
+  action: $("garageAction") as HTMLButtonElement, dots: $("garageDots"), coins: $("garageCoins"), lock: $("garageLock"),
+});
 
-const save = { best: 0, coins: 0, vehicle: "hero", runs: 0 };
-let veh: Vehicle = vehicle(save.vehicle);
+let veh: Vehicle = vehicle("hero");
 let world = makeWorld(true);
 const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0 };
-let crashShownAt = 0;
+let crashAt = 0;
+let runNear = 0;
+let runRolls = 0;
 
 function makeWorld(demo: boolean): World {
   const seed = dev.seed ?? Math.floor(Math.random() * 1e9);
@@ -41,81 +52,166 @@ function makeWorld(demo: boolean): World {
 
 // ------------------------------------------------------------------ layout
 
-function safeTop(): number {
-  return $("safeProbe").getBoundingClientRect().height;
-}
-
 function resize(): void {
-  W = window.innerWidth;
-  H = window.innerHeight;
-  R.resize(W, H, safeTop());
+  R.resize(window.innerWidth, window.innerHeight, $("safeProbe").getBoundingClientRect().height);
   world.ceiling = R.ceiling();
 }
 window.addEventListener("resize", resize);
 
 // ------------------------------------------------------------------ screens
 
-function show(id: string, on: boolean): void {
-  $(id).classList.toggle("hidden", !on);
-}
-
+const SCREENS: Record<State, string[]> = {
+  home: ["home"], garage: ["garage"], help: ["home", "help"], play: ["hud"], paused: ["hud", "pause"], over: ["over"],
+};
 function setState(s: State): void {
   state = s;
-  show("home", s === "home");
-  show("hud", s === "play" || s === "paused");
-  show("pause", s === "paused");
-  show("over", s === "over");
+  for (const id of ["home", "garage", "help", "hud", "pause", "over"]) $(id).classList.toggle("hidden", !SCREENS[s].includes(id));
   if (s !== "play") jetSound(0);
+  if (s !== "play" && s !== "paused") engine(0, false);
 }
 
-function startRun(): void {
+/** Cheapest vehicle the player doesn't own yet. */
+function nextUnlock(): Vehicle | undefined {
+  return VEHICLES.filter((v) => !save.unlocked.includes(v.id)).sort((a, b) => a.price - b.price)[0];
+}
+
+function renderHome(): void {
+  $("homeBestNum").textContent = String(save.best);
+  $("homeCoins").textContent = String(save.coins);
+  const nu = nextUnlock();
+  $("garageBadge").classList.toggle("hidden", !(nu && save.coins >= nu.price));
+  $("muteBtn").classList.toggle("off", isMuted());
+}
+
+let starting = false;
+async function startRun(): Promise<void> {
   unlockAudio();
+  if (!saveReady()) {
+    // the first storage read hasn't answered yet: wait for it (never play on a save we might overwrite)
+    if (starting) return;
+    starting = true;
+    $("playBtn").classList.add("busy");
+    await saveLoad;
+    $("playBtn").classList.remove("busy");
+    starting = false;
+  }
   sfx.start();
-  veh = vehicle(save.vehicle);
+  veh = vehicle(save.selected);
   world = makeWorld(false);
   fx.clear();
-  view.roll = 0;
-  view.pitch = 0;
+  view.roll = view.pitch = 0;
   hold = false;
+  pointers.clear();
+  runNear = runRolls = 0;
   setState("play");
-  lastDist = -1;
+  lastDist = lastCoins = -1;
   updateHud(true);
   popMult();
-  show("coach", save.runs === 0);
+  cam.mood("calm");
+  cam.worried(false);
+  $("coach").classList.toggle("hidden", save.settings.coached);
 }
 
 function goHome(): void {
-  veh = vehicle(save.vehicle);
+  veh = vehicle(save.selected);
   world = makeWorld(true);
   fx.clear();
   setState("home");
-  $("homeBestNum").textContent = String(save.best);
+  renderHome();
+}
+
+function openGarage(): void {
+  garage.open();
+  setState("garage");
 }
 
 function gameOver(): void {
   const dist = Math.floor(world.dist);
   const prevBest = save.best;
-  const isBest = dist > save.best;
+  const isBest = dist > prevBest;
   if (isBest) save.best = dist;
+  const nuBefore = nextUnlock();
   save.coins += world.coins;
-  save.runs++;
+  const s = save.stats;
+  s.runs++;
+  s.metres += dist;
+  s.coinsEarned += world.coins;
+  s.rolls += runRolls;
+  s.nearMisses += runNear;
+  s.bestCombo = Math.max(s.bestCombo, world.bestCombo);
+  void persist();
+  // leaderboard: the best distance, every game over (the board keeps each player's best-ever)
+  if (save.best > 0) void snap.submitBest(save.best).then((r) => boardStatus(r, "overStatus"));
+
   $("overDist").textContent = String(dist);
   const bestEl = $("overBest");
   bestEl.textContent = isBest ? "NEW BEST!" : `Best ${save.best} m`;
   bestEl.classList.toggle("new", isBest);
   $("overCoins").textContent = "+" + world.coins;
+  $("overCombo").textContent = `Best combo ×${world.bestCombo || 1}`;
   $("overTitle").textContent = isBest && prevBest > 0 ? "NEW RECORD!" : "CRASHED!";
-  if (isBest) sfx.best();
+  const face = $("overFace");
+  cam.mood(isBest ? "party" : "sad", face);
+  // progress toward the next vehicle
+  const nu = nuBefore;
+  const box = $("nextUnlock");
+  box.classList.toggle("hidden", !nu);
+  if (nu) {
+    const ready = save.coins >= nu.price;
+    box.classList.toggle("ready", ready);
+    $("nuName").textContent = ready ? `${nu.name} is ready to unlock!` : `Next: ${nu.name}`;
+    $("nuCount").innerHTML = `${Math.min(save.coins, nu.price)} / ${nu.price}`;
+    const fill = $("nuFill");
+    fill.style.transform = `scaleX(${Math.min(1, (save.coins - world.coins) / nu.price).toFixed(3)})`;
+    requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.transform = `scaleX(${Math.min(1, save.coins / nu.price).toFixed(3)})`; }));
+  }
+  $("overStatus").classList.add("hidden");
+  if (isBest && prevBest > 0) sfx.best();
   setState("over");
+}
+
+// ------------------------------------------------------------------ leaderboard
+
+function boardStatus(r: snap.SubmitResult, id: string): void {
+  const el = $(id);
+  if (debugOn) {
+    el.textContent = r.ok ? `Leaderboard: sent ${save.best} m${r.best !== undefined ? ` · best ${r.best}` : ""}` : `Leaderboard: ${r.error}${r.detail ? " · " + r.detail : ""}`;
+    el.classList.remove("hidden");
+  } else if (r.ok && r.best !== undefined) {
+    el.textContent = `On the leaderboard: ${r.best} m`;
+    el.classList.remove("hidden");
+  }
+}
+
+let boardOpening = false;
+async function openLeaderboard(btnId: string, statusId: string): Promise<void> {
+  if (boardOpening) return;
+  if (!snap.has("leaderboards")) {
+    const el = $(statusId);
+    el.textContent = "The leaderboard opens inside Snapchat.";
+    el.classList.remove("hidden");
+    return;
+  }
+  boardOpening = true;
+  const btn = $(btnId);
+  btn.classList.add("busy");
+  try {
+    const r = await Promise.race([
+      snap.showLeaderboard(save.best),
+      new Promise<snap.SubmitResult>((res) => setTimeout(() => res({ ok: false, error: "TIMEOUT" }), 12000)),
+    ]);
+    if (debugOn || !r.ok) boardStatus(r, statusId);
+  } finally {
+    boardOpening = false;
+    btn.classList.remove("busy");
+  }
 }
 
 // ------------------------------------------------------------------ input
 
 let hold = false;
 const pointers = new Set<number>();
-function isUi(t: EventTarget | null): boolean {
-  return t instanceof Element && !!t.closest("button");
-}
+const isUi = (t: EventTarget | null) => t instanceof Element && !!t.closest("button");
 window.addEventListener("pointerdown", (e) => {
   unlockAudio();
   if (state !== "play" || isUi(e.target)) return;
@@ -128,13 +224,14 @@ const up = (e: PointerEvent) => {
 };
 window.addEventListener("pointerup", up);
 window.addEventListener("pointercancel", up);
+window.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("keydown", (e) => {
   if (e.code !== "Space" && e.code !== "ArrowUp") return;
   e.preventDefault();
   unlockAudio();
   if (e.repeat) return;
   if (state === "play") press();
-  else if (state === "home" || state === "over") startRun();
+  else if (state === "home" || state === "over") void startRun();
 });
 window.addEventListener("keyup", (e) => {
   if (e.code === "Space" || e.code === "ArrowUp") hold = false;
@@ -143,7 +240,11 @@ window.addEventListener("keyup", (e) => {
 function press(): void {
   hold = true;
   world.tap();
-  if (save.runs === 0) show("coach", false);
+  if (!save.settings.coached) {
+    save.settings.coached = true;
+    $("coach").classList.add("hidden");
+    void persist();
+  }
 }
 
 // buttons: instant visual press on pointerdown, action on click
@@ -156,12 +257,39 @@ document.querySelectorAll("button").forEach((b) => {
 });
 const onTap = (id: string, fn: () => void) =>
   $(id).addEventListener("click", () => {
+    unlockAudio();
     sfx.click();
     fn();
   });
-onTap("playBtn", startRun);
-onTap("retryBtn", startRun);
+onTap("playBtn", () => void startRun());
+onTap("retryBtn", () => void startRun());
 onTap("overHomeBtn", goHome);
+onTap("garageBtn", openGarage);
+onTap("overGarageBtn", openGarage);
+onTap("garageBack", goHome);
+onTap("garagePrev", () => garage.go(-1));
+onTap("garageNext", () => garage.go(1));
+onTap("garageAction", () => {
+  const r = garage.act();
+  if (!r) return;
+  if (r === "bought") {
+    sfx.unlock();
+    garage.celebrate();
+  }
+  veh = vehicle(save.selected);
+  world = makeWorld(true);
+  void persist();
+});
+onTap("boardBtn", () => void openLeaderboard("boardBtn", "homeStatus"));
+onTap("overBoardBtn", () => void openLeaderboard("overBoardBtn", "overStatus"));
+onTap("helpBtn", () => setState("help"));
+onTap("helpClose", () => setState("home"));
+onTap("muteBtn", () => {
+  setMuted(!isMuted());
+  save.settings.muted = isMuted();
+  $("muteBtn").classList.toggle("off", isMuted());
+  void persist();
+});
 onTap("pauseBtn", () => pause());
 onTap("resumeBtn", () => {
   setState("play");
@@ -179,14 +307,19 @@ function pause(): void {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     pause();
+    void persist(); // a Lens is closed by a swipe with no teardown: save now
     suspendAudio();
   } else {
     resumeAudio();
     last = performance.now();
   }
 });
+window.addEventListener("pagehide", () => void persist());
 
-// ------------------------------------------------------------------ events -> fx + sound
+// ------------------------------------------------------------------ events -> fx, sound, pilot cam
+
+let coinChain = 0, lastCoinT = -9;
+let rollHintShown = false;
 
 function handle(ev: Ev): void {
   const v = world.veh;
@@ -201,15 +334,14 @@ function handle(ev: Ev): void {
         fx.kick(0.35);
         fx.text(0, v.height + 1.2, "OOF!", "#ffb3b3");
         sfx.hardLand();
+        cam.mood("shake");
       } else sfx.land();
       break;
     case "fuel":
       fx.burst(ev.x, ev.y, "glint", 12, 6, "#9dffc9", 0.35, 0.6);
       fx.add({ kind: "ring", x: ev.x, y: ev.y, size: 0.4, grow: 6, max: 0.4, col: "#9dffc9" });
       fx.text(ev.x - world.x, ev.y + 1.2, "+JET", "#9dffc9");
-      $("jetMeter").classList.remove("fill");
-      void $("jetMeter").offsetWidth;
-      $("jetMeter").classList.add("fill");
+      restartAnim($("jetMeter"), "fill");
       sfx.fuel();
       break;
     case "coin": {
@@ -224,12 +356,13 @@ function handle(ev: Ev): void {
     case "launch":
       fx.burst(world.x - v.len * 0.4, 1.2, "dust", 8, 4, "#e1e5ec", 0.4, 0.5);
       sfx.near();
-      if (!rollHintShown && save.runs < 3) {
+      if (!rollHintShown && save.stats.rolls < 3) {
         rollHintShown = true;
         fx.text(2, world.alt + v.height + 3.2, "DOUBLE-TAP TO ROLL!", "#ffffff", true);
       }
       break;
     case "roll":
+      runRolls++;
       sfx.roll();
       break;
     case "style": {
@@ -241,28 +374,36 @@ function handle(ev: Ev): void {
       fx.kick(0.15);
       sfx.style(ev.mult);
       popMult();
+      cam.mood("bounce");
       break;
     }
     case "sloppy":
       fx.text(1, world.alt + v.height + 2, "SLOPPY LANDING", "#ffb3b3", true);
       fx.burst(world.x + v.len * 0.3, 0.2, "spark", 16, 9, "#ffd23f", 0.12, 0.4, 12);
-      fx.kick(0.4);
       fx.burst(world.x, 0.1, "dust", 12, 6, "#e1e5ec", 0.35, 0.6);
+      fx.kick(0.4);
       sfx.hardLand();
       popMult();
+      cam.mood("shake");
       break;
     case "near":
+      runNear++;
       fx.text(1, world.alt + v.height + 1.4, "CLOSE ONE!", "#bfe6ff");
       sfx.near();
+      cam.mood("shake");
+      cam.alert();
       break;
     case "shield":
       fx.burst(ev.x, ev.y, "spark", 22, 10, "#bfe6ff", 0.14, 0.5, 8);
       fx.kick(0.5);
       fx.text(0, world.alt + v.height + 1.4, "SHIELD!", "#bfe6ff", true);
       sfx.shield();
+      cam.mood("shake");
+      $("shieldChip").classList.add("hidden");
       break;
     case "empty":
       sfx.empty();
+      cam.alert();
       break;
     case "crash":
       fx.burst(ev.x, ev.y, "spark", 30, 13, "#ffd23f", 0.14, 0.6, 10);
@@ -273,27 +414,31 @@ function handle(ev: Ev): void {
       fx.kick(1);
       fx.flash = 0.5;
       sfx.crash();
-      crashShownAt = performance.now();
+      cam.mood("shake");
+      cam.worried(false);
+      crashAt = performance.now();
       break;
   }
 }
 
-// ------------------------------------------------------------------ HUD
-
-let coinChain = 0, lastCoinT = -9;
-let rollHintShown = false;
+function restartAnim(el: HTMLElement, cls: string): void {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
 
 function popMult(): void {
   const el = $("multChip");
   el.textContent = "×" + world.mult;
   el.classList.toggle("hidden", world.mult <= 1);
-  el.classList.remove("pop");
-  void el.offsetWidth;
-  el.classList.add("pop");
+  restartAnim(el, "pop");
 }
+
+// ------------------------------------------------------------------ HUD
 
 let lastDist = -1;
 let lastCoins = -1;
+let wasLow = false;
 function updateHud(force = false): void {
   const d = Math.floor(world.dist);
   if (d !== lastDist || force) {
@@ -305,17 +450,18 @@ function updateHud(force = false): void {
     bl.classList.toggle("beat", beat);
   }
   if (world.coins !== lastCoins || force) {
-    if (!force && world.coins > lastCoins) {
-      const chip = $("coinNum").parentElement!;
-      chip.classList.remove("pop");
-      void chip.offsetWidth;
-      chip.classList.add("pop");
-    }
+    if (!force && world.coins > lastCoins) restartAnim($("coinNum").parentElement!, "pop");
     lastCoins = world.coins;
     $("coinNum").textContent = String(world.coins);
   }
+  if (force) $("shieldChip").classList.toggle("hidden", world.shields <= 0);
   ($("jetFill") as HTMLElement).style.transform = `scaleX(${world.fuel.toFixed(3)})`;
-  $("jetMeter").classList.toggle("low", world.fuel < 0.22);
+  const low = world.fuel < 0.22 && !world.crashed;
+  if (low !== wasLow || force) {
+    wasLow = low;
+    $("jetMeter").classList.toggle("low", low);
+    cam.worried(low);
+  }
 }
 
 // ------------------------------------------------------------------ loop
@@ -331,9 +477,9 @@ function frame(now: number): void {
   if (dt > 0.1) dt = 0.1;
   if (dt < 0) dt = 0;
 
-  const live = state === "play" || state === "home" || state === "over";
+  const live = state === "play" || state === "home" || state === "over" || state === "help";
   if (live) {
-    world.hold = state === "home" || (dev.autopilot && state === "play") ? autopilot(world) : state === "play" && hold;
+    world.hold = state === "home" || state === "help" || (dev.autopilot && state === "play") ? autopilot(world) : state === "play" && hold;
     acc += dt;
     while (acc >= STEP) {
       world.step(STEP);
@@ -344,7 +490,6 @@ function frame(now: number): void {
     fx.step(dt);
     view.time += dt;
 
-    // visuals
     const airborne = !world.onGround && !world.crashed;
     const targetPitch = airborne ? Math.max(-0.55, Math.min(0.5, Math.atan2(world.vy, world.speed) * 0.85)) : world.groundPitch;
     view.pitch += (targetPitch - view.pitch) * Math.min(1, dt * 10);
@@ -359,39 +504,65 @@ function frame(now: number): void {
       updateHud();
       jetSound(world.thrusting ? 1 : 0);
       engine((world.speed - BASE.v0) / (BASE.vMax - BASE.v0), !world.crashed);
-      if (world.crashed && performance.now() - crashShownAt > 1300) {
-        engine(0, false);
-        gameOver();
-      }
+      if (world.crashed && performance.now() - crashAt > 1300) gameOver();
     }
   }
-  R.draw(world, view, live ? dt : 0);
+  if (state !== "garage") R.draw(world, view, live ? dt : 0);
+  else garage.draw(dt);
 }
 
 // ------------------------------------------------------------------ boot
 
+let saveLoad: Promise<void> = Promise.resolve();
+
+function debugTag(): void {
+  if (!debugOn) return;
+  $("buildTag").textContent = `BUILD ${BUILD} · DEBUG · ${snap.snapInfo()} · save: ${snap.storageStatus}`;
+  $("buildTag").classList.remove("hidden");
+}
+
+/** Test builds outside Snapchat: a stand-in avatar so the Bitmoji spots can be judged. */
+function standIn(): HTMLImageElement {
+  const img = new Image();
+  img.src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#7fb8ff"/><circle cx="50" cy="44" r="24" fill="#f1c27d"/><path d="M26 40 Q50 8 74 40 Q62 26 50 28 Q38 26 26 40" fill="#4a2c1a"/><circle cx="41" cy="45" r="3" fill="#222"/><circle cx="59" cy="45" r="3" fill="#222"/><path d="M41 55 Q50 62 59 55" stroke="#222" stroke-width="3" fill="none"/><path d="M18 100 Q22 74 50 72 Q78 74 82 100Z" fill="#ffd23f"/></svg>`);
+  return img;
+}
+
 async function boot(): Promise<void> {
   resize();
-  if (debugOn) {
-    $("buildTag").textContent = `build ${BUILD}`;
-    show("buildTag", true);
-  }
-  await Promise.race([loadSprites(), new Promise((r) => setTimeout(r, 2500))]);
-  try {
-    await document.fonts.load("700 20px Fredoka");
-  } catch {
-    /* ignore */
-  }
+  debugTag();
   goHome();
   requestAnimationFrame(frame);
+  const fonts = ['600 16px "Fredoka"', '700 16px "Fredoka"', '800 15px "Nunito"'].map((f) => document.fonts.load(f).catch(() => []));
+  await snap.initSnap();
+  saveLoad = (async () => {
+    try {
+      await Promise.race([loadSave(dev.fresh), new Promise((r) => setTimeout(r, 8000))]);
+    } catch (e) {
+      console.warn("[save] load failed", e);
+    }
+    if (!saveReady()) await loadSave(true); // storage never answered: play on (local mirror only)
+    if (dev.coins !== undefined) save.coins = dev.coins;
+    setMuted(save.settings.muted);
+    debugTag();
+  })();
+  await Promise.all([saveLoad, loadSprites(), ...fonts]);
+  if (state === "home") goHome();
+  if (!dev.noface) {
+    let img = await snap.loadBitmoji();
+    if (!img && DEV_TOOLS && snap.isStub() && location.search.includes("standin")) img = standIn();
+    cam.setAvatar(img);
+  }
   (window as unknown as { __jl: unknown }).__jl = {
     ready: true,
     get world() { return world; },
     get state() { return state; },
-    save,
+    get save() { return save; },
     VEHICLES,
-    start: startRun,
+    garage,
+    start: () => void startRun(),
     setHold: (h: boolean) => { hold = h; },
+    press,
   };
 }
 void boot();
