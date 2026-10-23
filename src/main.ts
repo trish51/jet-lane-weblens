@@ -6,6 +6,7 @@ import "@fontsource/titillium-web/latin-700.css";
 import "@fontsource/titillium-web/latin-900.css";
 import "./style.css";
 import { World, autopilot, BASE, type Ev } from "./sim";
+import { laneStats } from "./spawn";
 import { Renderer, type View } from "./render";
 import { Fx } from "./render/fx";
 import { VEHICLES, vehicle, type Vehicle } from "./vehicles";
@@ -747,6 +748,10 @@ async function boot(): Promise<void> {
     view,
     VEHICLES,
     garage,
+    // test builds: a bare World for course-fairness checks (scripts/fairness.mjs)
+    World: DEV_TOOLS ? World : undefined,
+    vehicle: DEV_TOOLS ? vehicle : undefined,
+    laneStats: DEV_TOOLS ? laneStats : undefined,
     start: () => void startRun(),
     setHold: (h: boolean) => { hold = h; },
     press,

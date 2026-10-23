@@ -1,6 +1,7 @@
 // spawn.ts — lays the course out ahead of the car, one pattern at a time. Each pattern has its own
 // stretch of road, so hazards never stack into something unfair; difficulty (0..1) grows with
-// distance: shorter gaps, more birds per flock, more drones, combos.
+// distance: shorter gaps, more birds per flock, more drones.
+// clearLanes() then keeps the sky out of the way of every road hazard's hop and every ramp's jump.
 import { World, BASE, type Ent, type Kind } from "./sim";
 import { SHIELD_TEST } from "./config";
 
@@ -156,13 +157,6 @@ const sky: Record<string, Pattern> = {
   },
 };
 
-/** Road hazard with something low in the sky over it: the way through is high. */
-function combo(w: World, x: number, d: number): number {
-  const len = road[w.rand() < 0.5 ? "cones" : "works"](w, x, d);
-  add(w, w.rand() < 0.5 ? "drone" : "bird", x + len / 2, between(w, 3.6, 4.6), { bob: 0.3, vx: 0 });
-  return len + 1;
-}
-
 function pick<T>(w: World, items: [T, number][]): T {
   let sum = 0;
   for (const [, p] of items) sum += p;
@@ -184,8 +178,94 @@ function floorAt(w: World, x0: number, x1: number): number {
   return x1 + 7 > w.nextX ? 6 : 2.5; // the road track may still drop something here
 }
 
+// ------------------------------------------------------------------ fair lanes
+// Road hazards and sky hazards are laid out on separate tracks, and some of them move (traffic
+// drives away, birds fly toward you). So "is the sky clear over this cone?" has to be asked where
+// the car will actually MEET each thing, not where it spawned. For every road hazard we keep a hop
+// lane clear (from where you take off to where you land, up to well above a hop), and for every
+// ramp the whole no-input flight path plus headroom. A sky obstacle in a lane is lifted above it,
+// or removed if it can't fit. Everything here happens far ahead, off screen.
+
+const SKY = new Set<Kind>(["bird", "drone", "balloon"]);
+const HOP_BEFORE = 11; // metres before a road hazard where you take off
+const HOP_AFTER = 9; // and after it, where you come down
+const HOP_TOP = 8; // metres above the road kept clear (car on top of a hop + a margin)
+
+interface Lane { x0: number; x1: number; top: number }
+
+/** Where along the road the car meets an entity (its left edge), given the car's speed. */
+function meetX(w: World, e: Ent, v: number): number {
+  const closing = Math.max(3, v - e.vx);
+  const t = Math.max(0, (e.x - w.x) / closing);
+  return e.x + e.vx * t;
+}
+
+function lanes(w: World, v: number): Lane[] {
+  const out: Lane[] = [];
+  const veh = w.veh;
+  for (const e of w.ents) {
+    if (e.dead) continue;
+    if (e.kind === "ramp") {
+      const x = meetX(w, e, v);
+      const vy = Math.min(BASE.maxUp + 2, 10 + v * 0.3);
+      const g = BASE.g * veh.gravity;
+      const tAir = (vy + Math.sqrt(vy * vy + 2 * g * e.h)) / g;
+      const peak = e.h + (vy * vy) / (2 * g);
+      out.push({ x0: x - 4, x1: x + e.w + v * tAir + veh.len + 6, top: peak + veh.height + 2.5 });
+    } else if (e.kind === "cone" || e.kind === "works" || e.kind === "traffic" || e.kind === "pothole") {
+      const x = meetX(w, e, v);
+      out.push({ x0: x - HOP_BEFORE - veh.len / 2, x1: x + e.w + HOP_AFTER + veh.len / 2, top: HOP_TOP + Math.max(0, veh.height - 1.2) });
+    }
+  }
+  return out;
+}
+
+/** Lowest point of an entity's hitboxes over its whole bob, and its highest. */
+function vspan(e: Ent): [number, number] {
+  const save = e.y;
+  e.y = e.baseY - e.bob;
+  const lo = Math.min(...World.hitBoxes(e).map((h) => h.y0));
+  e.y = e.baseY + e.bob;
+  const hi = Math.max(...World.hitBoxes(e).map((h) => h.y1));
+  e.y = save;
+  return [lo, hi];
+}
+
+/** counters for scripts/fairness.mjs */
+export const laneStats = { lifted: 0, removed: 0 };
+
+export function clearLanes(w: World): void {
+  const v = Math.max(w.speed, w.cruise());
+  const ls = lanes(w, v);
+  const driveUnder = w.veh.height + 0.9; // a sky obstacle out in the open: high enough to drive under
+  for (const e of w.ents) {
+    if (e.dead || !SKY.has(e.kind) || e.x < w.x + 24) continue; // never touch what's already on screen
+    const x = meetX(w, e, v);
+    const [lo, hi] = vspan(e);
+    let need = driveUnder;
+    for (const l of ls) if (x < l.x1 && x + e.w > l.x0) need = Math.max(need, l.top);
+    if (lo >= need) continue;
+    const lift = need + 0.3 - lo;
+    if (hi + lift < w.ceiling - 1.5) {
+      e.baseY += lift;
+      e.y += lift;
+      laneStats.lifted++;
+    } else {
+      e.dead = true; // no room above the lane: leave the sky empty there
+      laneStats.removed++;
+    }
+  }
+  w.ents = w.ents.filter((e) => !e.dead);
+}
+
 /** Two tracks: road hazards and sky hazards are spaced independently, so the sky stays busy. */
 export function spawnAhead(w: World): void {
+  const before = w.ents.length;
+  spawnTracks(w);
+  if (w.ents.length !== before && !w.demo) clearLanes(w);
+}
+
+function spawnTracks(w: World): void {
   while (w.nextX < w.x + AHEAD) {
     const x = w.nextX;
     const dist = x - w.startX;
@@ -203,7 +283,6 @@ export function spawnAhead(w: World): void {
     }
     else {
       const choices: [Pattern, number][] = [[road.cones, 1.2], [road.pothole, 0.9], [road.works, 0.6 + d * 0.4], [road.traffic, 1], [ramp, 0.75]];
-      if (d > 0.15) choices.push([combo, d * 1.6]);
       const pat = pick(w, choices);
       len = pat(w, x, d);
       if (pat !== road.traffic && pat !== ramp && w.rand() < 0.55) coinArc(w, x - 2.5, x + len + 2.5, 2.4 + len * 0.12);
