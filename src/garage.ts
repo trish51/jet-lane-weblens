@@ -2,7 +2,6 @@
 // buy with coins, pick one. The preview canvas shows the vehicle hovering on its jets.
 import { VEHICLES, perkLines, type Vehicle } from "./vehicles";
 import { vehicleArt, drawFlame } from "./render/art";
-import { bubbleArt, drawBubble } from "./render/bubble";
 import { save } from "./save";
 
 /** Three ratings, 1–5 pips each. Speed = cruise speed; Jet = how long you can stay up (tank,
@@ -195,13 +194,6 @@ export class Garage {
       c.translate(x0 + wh.x * ppm, yb - wh.y * ppm);
       c.rotate(this.t * 3);
       c.drawImage(art.wheelArt, -s / 2, -s / 2, s, s);
-      c.restore();
-    }
-    if (owned && v.shields > 0) {
-      // the Big Haul shows off its shield
-      c.save();
-      c.translate(cx, yb - (v.height / 2) * ppm);
-      drawBubble(c, art, bubbleArt(art, ppm * dpr), v.len, v.height, ppm, this.t, 1, 1, 1, false);
       c.restore();
     }
     c.restore();

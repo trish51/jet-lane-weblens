@@ -2,6 +2,7 @@
 // stretch of road, so hazards never stack into something unfair; difficulty (0..1) grows with
 // distance: shorter gaps, more birds per flock, more drones, combos.
 import { World, BASE, type Ent, type Kind } from "./sim";
+import { SHIELD_TEST } from "./config";
 
 const AHEAD = 70; // metres past the car that are always populated
 
@@ -227,7 +228,8 @@ export function spawnAhead(w: World): void {
     }
     // a shield, rarely: never before 400 m, then a small chance per stretch of sky,
     // at least 700 m apart (about one in a good run)
-    if (!w.demo && dist > 400 && dist - w.lastShieldX > 700 && w.rand() < 0.035) {
+    const shieldOk = SHIELD_TEST ? dist > 60 && dist - w.lastShieldX > 80 : dist > 400 && dist - w.lastShieldX > 700 && w.rand() < 0.035;
+    if (!w.demo && shieldOk) {
       w.lastShieldX = dist;
       add(w, "shieldup", x, between(w, 5, w.ceiling - 4), { bob: 0.35 });
       w.skyX = x + 10;

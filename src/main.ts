@@ -10,7 +10,7 @@ import { Renderer, type View } from "./render";
 import { Fx } from "./render/fx";
 import { VEHICLES, vehicle, type Vehicle } from "./vehicles";
 import { loadSprites } from "./sprites";
-import { dev, debugOn, BUILD, DEV_TOOLS } from "./config";
+import { dev, debugOn, BUILD, DEV_TOOLS, SHIELD_TEST } from "./config";
 import { unlockAudio, suspendAudio, resumeAudio, jet as jetSound, engine, sfx, setMuted, isMuted } from "./audio";
 import * as snap from "./snap";
 import { save, loadSave, persist, saveReady } from "./save";
@@ -697,6 +697,11 @@ function frame(now: number): void {
 let saveLoad: Promise<void> = Promise.resolve();
 
 function debugTag(): void {
+  if (SHIELD_TEST && !debugOn) {
+    $("buildTag").textContent = "SHIELD TEST · shields spawn often";
+    $("buildTag").classList.remove("hidden");
+    return;
+  }
   if (!debugOn) return;
   $("buildTag").textContent = `BUILD ${BUILD} · DEBUG · ${snap.snapInfo()} · save: ${snap.storageStatus}`;
   $("buildTag").classList.remove("hidden");
