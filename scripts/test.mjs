@@ -67,10 +67,13 @@ for (let i = 0; i < 20; i++) {
 }
 ok(airborne >= 14, `the home-screen car is in the air most of the time (${airborne}/20)`);
 
-// ---- first PLAY shows how to play, then "Let's go!" starts the run ----
+// ---- first PLAY opens the game screen, held still, with how-to-play over it ----
 await page.locator("#playBtn").click({ force: true });
 await wait(400);
-ok(await page.locator("#help").isVisible(), "the first PLAY opens how-to-play");
+ok(await page.locator("#help").isVisible() && await page.locator("#hud").isVisible() && !(await page.locator("#home").isVisible()), "the first PLAY shows how-to-play over the game screen");
+const x0 = await page.evaluate(() => window.__jl.world.x);
+await wait(300);
+ok(await page.evaluate(() => window.__jl.world.x) === x0, "the run waits while how-to-play is up");
 ok((await page.locator("#helpClose").textContent()).includes("Let's go"), "its button says Let's go!");
 await shot("02-how-to-play");
 await page.locator("#helpClose").click();
@@ -97,7 +100,10 @@ await wait(250);
 await page.evaluate(() => { window.__jl.setHold(false); window.__jl.world.fuel = 0.3; });
 await wait(200);
 const glide = await W();
-ok(!glide.onGround && glide.fuel > 0.3 && glide.fuel < 0.36, `the JET meter refills slowly while gliding (${glide.fuel.toFixed(3)})`);
+ok(!glide.onGround && glide.fuel > 0.3 && glide.fuel < 0.33, `the JET meter refills slowly while gliding (${glide.fuel.toFixed(3)})`);
+await page.evaluate(() => { window.__jl.world.fuel = 0.49; window.__jl.world.vy = 6; });
+await wait(400);
+ok((await W()).fuel <= 0.5, "gliding only refills up to half a tank");
 await page.waitForFunction(() => window.__jl.world.onGround, null, { timeout: 5000 });
 
 // ---- ramp + barrel roll + clean landing ----
@@ -113,11 +119,12 @@ await shot("04-barrel-roll");
 s = await W();
 ok(s.roll > 0, "double-tap in the air starts a barrel roll");
 ok(await page.locator("#trick").isVisible(), "the roll chip shows the pending bonus");
-ok((await page.locator("#trickBonus").textContent()) === "+6", "pending bonus +6 (3 × 1 roll × ×2)");
+ok((await page.locator("#trickBonus").textContent()) === "+6 ×2", "pending bonus +6 at ×2 (3 × 1 roll × 2)");
+ok(await page.locator("#tip").isVisible(), "a one-time hint explains landing flat");
 await page.waitForFunction(() => window.__jl.world.onGround, null, { timeout: 5000 });
 s = await W();
 ok(s.mult === 2 && s.coins >= 6, `clean landing after a roll: ×${s.mult}, ${s.coins} coins`);
-ok(await page.locator("#multChip").isVisible(), "multiplier shows in the HUD");
+ok(await page.locator("#multChip").isVisible(), "the multiplier shows next to the coins");
 ok(await page.locator("#trick.banked").count() === 1, "the roll chip banks");
 
 // ---- low jet: the pilot cam worries ----
@@ -146,7 +153,8 @@ await wait(900);
 const sv = await page.evaluate(() => window.__jl.save);
 ok(sv.best > 0 && sv.stats.runs === 1 && sv.coins >= 6 && sv.stats.cleanRolls === 1, `game over saves best ${sv.best} m, coins ${sv.coins}, runs ${sv.stats.runs}`);
 ok((await page.locator("#overDist").textContent()) === String(sv.best), "the card shows the distance");
-ok(await page.locator("#nextUnlock").isVisible(), "the card shows progress to the next vehicle");
+ok(await page.locator("#nextUnlock").isVisible(), "the card names the next vehicle");
+ok(sv.settings.hints.includes("flat") && sv.settings.hints.includes("banked"), "shown hints are remembered (they show once)");
 const local = await page.evaluate(() => JSON.parse(localStorage.getItem("jetlane.save") || "null"));
 ok(local && local.best === sv.best, "the save is written (local mirror)");
 await shot("06-game-over");

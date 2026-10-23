@@ -170,6 +170,9 @@ export const sfx = {
   empty(): void {
     for (let i = 0; i < 3; i++) hiss(0.06, 0.2, "bandpass", 400, 300, i * 0.09, 3);
   },
+  tick(): void {
+    tone(1400, 0.03, 0.04, "square");
+  },
   click(): void {
     tone(900, 0.05, 0.08, "triangle");
   },

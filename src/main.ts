@@ -1,16 +1,9 @@
 // main.ts — game flow, input, HUD, menus and the frame loop.
-// fonts for the three UI style options (latin only, to keep the Lens small)
+// fonts (latin only, to keep the Lens small)
 import "@fontsource/racing-sans-one/latin-400.css";
+import "@fontsource/titillium-web/latin-600.css";
 import "@fontsource/titillium-web/latin-700.css";
 import "@fontsource/titillium-web/latin-900.css";
-import "@fontsource/chakra-petch/latin-500.css";
-import "@fontsource/chakra-petch/latin-600.css";
-import "@fontsource/chakra-petch/latin-700.css";
-import "@fontsource/lilita-one/latin-400.css";
-import "@fontsource/rubik/latin-500.css";
-import "@fontsource/rubik/latin-700.css";
-import "@fontsource/rubik/latin-800.css";
-import "@fontsource/rubik/latin-900.css";
 import "./style.css";
 import { World, autopilot, BASE, type Ev } from "./sim";
 import { Renderer, type View } from "./render";
@@ -28,55 +21,42 @@ const $ = (id: string) => document.getElementById(id)!;
 if (dev.inset) document.documentElement.style.setProperty("--dev-inset", dev.inset + "px");
 if (dev.carousel) $("carouselOverlay").classList.remove("hidden");
 
-// ------------------------------------------------------------------ UI style option (a, b or c)
-
-type Ui = "a" | "b" | "c";
-const UI_FONTS: Record<Ui, string> = { a: '400 {s}px "Racing Sans One", sans-serif', b: '700 {s}px "Chakra Petch", sans-serif', c: '400 {s}px "Lilita One", sans-serif' };
-const DEFAULT_UI: Ui = "a";
-function getUi(): Ui {
-  if (!DEV_TOOLS) return DEFAULT_UI;
-  const q = new URLSearchParams(location.search).get("ui");
-  let v: string | null = q;
-  try {
-    v = v ?? localStorage.getItem("jetlane.ui");
-  } catch { /* ignore */ }
-  return v === "a" || v === "b" || v === "c" ? v : DEFAULT_UI;
-}
-
-type State = "home" | "garage" | "help" | "play" | "paused" | "over";
+type State = "home" | "garage" | "help" | "ready" | "play" | "paused" | "over";
 let state: State = "home";
 
 const fx = new Fx();
 const canvas = $("game") as HTMLCanvasElement;
 const R = new Renderer(canvas, fx);
-function setUi(u: Ui): void {
-  document.body.dataset.ui = u;
-  R.font = UI_FONTS[u];
-  try {
-    localStorage.setItem("jetlane.ui", u);
-  } catch { /* ignore */ }
-  document.querySelectorAll<HTMLButtonElement>("#styleSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.ui === u));
-}
-setUi(getUi());
-if (DEV_TOOLS) {
-  $("styleSwitch").classList.remove("hidden");
-  document.querySelectorAll<HTMLButtonElement>("#styleSwitch button").forEach((b) => b.addEventListener("click", () => setUi(b.dataset.ui as Ui)));
+R.font = '400 {s}px "Racing Sans One", "Titillium Web", sans-serif';
+// test builds: compare the barrel roll with a back flip (Trick: Roll / Flip)
+function setTrick(flip: boolean): void {
+  view.flip = flip;
+  try { localStorage.setItem("jetlane.trick", flip ? "flip" : "roll"); } catch { /* ignore */ }
+  document.querySelectorAll<HTMLButtonElement>("#trickSwitch button").forEach((b) => b.classList.toggle("on", (b.dataset.trick === "flip") === flip));
 }
 const cam = new PilotCam($("pilotCam"));
 cam.attach($("overFace"));
 const garage = new Garage($("garageCanvas") as HTMLCanvasElement, {
-  name: $("vehName"), blurb: $("vehBlurb"), stats: $("vehStats"), perks: $("vehPerks"),
+  name: $("vehName"), state: $("vehState"), blurb: $("vehBlurb"), stats: $("vehStats"), perks: $("vehPerks"),
   action: $("garageAction") as HTMLButtonElement, play: $("garagePlay") as HTMLButtonElement, dots: $("garageDots"), coins: $("garageCoins"), lock: $("garageLock"),
 });
 
 let veh: Vehicle = vehicle("hero");
 let world = makeWorld(true);
-const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0, best: 0 };
+const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0, best: 0, flip: false };
 let bestAnnounced = false;
+if (DEV_TOOLS) {
+  let t: string | null = null;
+  try { t = localStorage.getItem("jetlane.trick"); } catch { /* ignore */ }
+  setTrick(t === "flip");
+  $("trickSwitch").classList.remove("hidden");
+  document.querySelectorAll<HTMLButtonElement>("#trickSwitch button").forEach((b) => b.addEventListener("click", () => setTrick(b.dataset.trick === "flip")));
+}
 let apOn = dev.autopilot; // test builds: recordings switch it off to end a run
 let crashAt = 0;
 let runNear = 0;
 let runRolls = 0;
+let runBanked = 0;
 
 function makeWorld(demo: boolean): World {
   const seed = dev.seed ?? Math.floor(Math.random() * 1e9);
@@ -98,12 +78,13 @@ window.addEventListener("resize", resize);
 // ------------------------------------------------------------------ screens
 
 const SCREENS: Record<State, string[]> = {
-  home: ["home"], garage: ["garage"], help: ["home", "help"], play: ["hud"], paused: ["hud", "pause"], over: ["over"],
+  home: ["home"], garage: ["garage"], help: ["home", "help"], ready: ["hud", "help"], play: ["hud"], paused: ["hud", "pause"], over: ["over"],
 };
 function setState(s: State): void {
   state = s;
   for (const id of ["home", "garage", "help", "hud", "pause", "over"]) $(id).classList.toggle("hidden", !SCREENS[s].includes(id));
-  if (DEV_TOOLS) $("styleSwitch").classList.toggle("hidden", s !== "home" && s !== "garage" && s !== "over");
+  if (DEV_TOOLS) $("trickSwitch").classList.toggle("hidden", s !== "home" && s !== "garage" && s !== "over");
+  document.body.dataset.state = s;
   if (s !== "play") jetSound(0);
   if (s !== "play" && s !== "paused") engine(0, false);
 }
@@ -122,25 +103,20 @@ function renderHome(): void {
   $("muteBtn").classList.toggle("off", isMuted());
 }
 
-/** PLAY: the first time ever, the how-to comes first ("Let's go!" then starts the run). */
-let helpThenPlay = false;
+/** PLAY. The first time ever, the run opens on the game screen, held still, with the how-to card
+ *  over it; "Let's go!" starts it. */
 function play(): void {
   unlockAudio();
-  if (saveReady() && !save.settings.seenHelp) {
-    openHelp(true);
-    return;
-  }
-  void startRun();
+  void startRun(saveReady() && !save.settings.seenHelp);
 }
 
-function openHelp(thenPlay: boolean): void {
-  helpThenPlay = thenPlay;
-  $("helpClose").querySelector("span")!.textContent = thenPlay ? "Let's go!" : "Got it!";
-  setState("help");
+function openHelp(inGame: boolean): void {
+  $("helpClose").querySelector("span")!.textContent = inGame ? "Let's go!" : "Got it!";
+  setState(inGame ? "ready" : "help");
 }
 
 let starting = false;
-async function startRun(): Promise<void> {
+async function startRun(withHelp = false): Promise<void> {
   unlockAudio();
   if (!saveReady()) {
     // the first storage read hasn't answered yet: wait for it (never play on a save we might overwrite)
@@ -158,10 +134,11 @@ async function startRun(): Promise<void> {
   view.roll = view.pitch = 0;
   hold = false;
   pointers.clear();
-  runNear = runRolls = 0;
+  runNear = runRolls = runBanked = 0;
   view.best = save.best;
   bestAnnounced = save.best === 0;
-  setState("play");
+  if (withHelp) openHelp(true);
+  else setState("play");
   lastDist = lastCoins = -1;
   updateHud(true);
   popMult();
@@ -170,8 +147,6 @@ async function startRun(): Promise<void> {
   $("coach").classList.toggle("hidden", save.settings.coached);
   hideTrick(true);
   tip("");
-  tutorial = save.stats.cleanRolls < 3;
-  tutAirHint = false;
 }
 
 function goHome(): void {
@@ -208,15 +183,20 @@ function gameOver(): void {
   // leaderboard: the best distance, every game over (the board keeps each player's best-ever)
   if (save.best > 0) void snap.submitBest(save.best).then((r) => boardStatus(r, "overStatus"));
 
-  $("overDist").textContent = String(dist);
+  // the card: distance counts up, then BEST / NEW BEST lands; coins and multiplier as tiles
+  countUp($("overDist"), dist, 650, (n) => String(n));
   const bestEl = $("overBest");
-  bestEl.innerHTML = isBest ? "NEW BEST!" : `BEST <b>${save.best}</b> m`;
+  bestEl.classList.remove("new", "show");
+  bestEl.innerHTML = isBest ? (prevBest > 0 ? `NEW BEST! <s>was ${prevBest} m</s>` : "FIRST RUN!") : `BEST <b>${save.best}</b> m`;
   bestEl.classList.toggle("new", isBest);
-  $("overCoins").textContent = "+" + world.coins;
-  $("overCombo").textContent = `Best combo ×${world.bestCombo || 1}`;
+  window.setTimeout(() => restartAnim(bestEl, "show"), 680);
+  countUp($("overCoins"), world.coins, 600, (n) => "+" + n);
+  $("overCoinTotal").textContent = `${save.coins} in the bank`;
+  $("overCombo").textContent = "×" + (world.bestCombo || 1);
+  $("overRolls").textContent = runBanked === 0 ? "no rolls banked" : runBanked === 1 ? "1 roll banked" : `${runBanked} rolls banked`;
   $("overTitle").textContent = isBest && prevBest > 0 ? "NEW RECORD!" : "CRASHED!";
-  const face = $("overFace");
-  cam.mood(isBest ? "party" : "sad", face);
+  $("over").classList.toggle("record", isBest && prevBest > 0);
+  cam.mood(isBest ? "party" : "sad", $("overFace"));
   // the next vehicle: one quiet line (the distance is what this card is about)
   const nu = nuBefore;
   const box = $("nextUnlock");
@@ -224,7 +204,7 @@ function gameOver(): void {
   if (nu) {
     const ready = save.coins >= nu.price;
     box.classList.toggle("ready", ready);
-    box.innerHTML = ready ? `You can unlock the <b>${nu.name}</b> in the Garage!` : `<b>${nu.price - save.coins}</b> more coins to unlock the <b>${nu.name}</b>`;
+    box.innerHTML = ready ? `The <b>${nu.name}</b> is ready to unlock in the Garage` : `Next ride: <b>${nu.name}</b> · <b>${nu.price - save.coins}</b> coins to go`;
   }
   $("overStatus").classList.add("hidden");
   if (isBest && prevBest > 0) sfx.best();
@@ -354,8 +334,10 @@ onTap("helpClose", () => {
     save.settings.seenHelp = true;
     void persist();
   }
-  if (helpThenPlay) void startRun();
-  else setState("home");
+  if (state === "ready") {
+    setState("play");
+    last = performance.now();
+  } else setState("home");
 });
 onTap("muteBtn", () => {
   setMuted(!isMuted());
@@ -393,43 +375,45 @@ window.addEventListener("pagehide", () => void persist());
 
 let coinChain = 0, lastCoinT = -9;
 
-// ---- barrel-roll chip and tutorial ----
-// Until the player has banked 3 clean rolls (ever), banners walk them through it:
-// launch -> "double-tap", roll -> "land flat", steep -> "tap the jets", then BANKED or a tip.
-let tutorial = false;
-let tutAirHint = false;
+// ---- one-time hints ----
+// Each hint shows once, ever (remembered in the save), as a small see-through line under the HUD.
 let tipTimer = 0;
-function tip(text: string, sub = "", ms = 2200): void {
+function tip(text: string, ms = 2600): void {
   const el = $("tip");
   clearTimeout(tipTimer);
   if (!text) {
     el.classList.add("hidden");
     return;
   }
-  el.innerHTML = text + (sub ? `<small>${sub}</small>` : "");
+  el.innerHTML = text;
   el.classList.remove("hidden");
   restartAnim(el, "tip");
   tipTimer = window.setTimeout(() => el.classList.add("hidden"), ms);
 }
+function hint(key: string, text: string, ms?: number): void {
+  if (save.settings.hints.includes(key)) return;
+  save.settings.hints.push(key);
+  void persist();
+  tip(text, ms);
+}
 
 let trickTimer = 0;
-const ROLL_NAMES = ["", "BARREL ROLL", "DOUBLE ROLL", "TRIPLE ROLL", "QUAD ROLL"];
+const ROLL_NAMES = ["", "ROLL", "2× ROLL", "3× ROLL", "4× ROLL"];
 function showTrick(rolls: number, mult: number, bonus: number): void {
   const el = $("trick");
   clearTimeout(trickTimer);
   el.classList.remove("hidden", "banked", "lost");
   $("trickName").textContent = ROLL_NAMES[Math.min(4, rolls)] || `${rolls}× ROLL`;
-  $("trickBonus").textContent = "+" + bonus;
-  $("trickMult").textContent = "×" + mult;
+  $("trickBonus").textContent = `+${bonus} ×${mult}`;
   $("trickLand").classList.remove("steep");
-  $("trickLand").textContent = "LAND FLAT TO BANK IT";
+  $("trickLand").textContent = "LAND FLAT";
   restartAnim(el, "show");
 }
 function endTrick(how: "banked" | "lost"): void {
   const el = $("trick");
   if (el.classList.contains("hidden")) return;
   $("trickLand").classList.remove("steep");
-  $("trickLand").textContent = how === "banked" ? "BANKED!" : "LOST";
+  $("trickLand").textContent = how === "banked" ? "BANKED" : "LOST";
   el.classList.add(how);
   clearTimeout(trickTimer);
   trickTimer = window.setTimeout(() => hideTrick(true), 950);
@@ -475,13 +459,13 @@ function handle(ev: Ev): void {
       if (apOn) setTimeout(() => { world.tap(); world.tap(); }, 140);
       fx.burst(world.x - v.len * 0.4, 1.2, "dust", 8, 4, "#e1e5ec", 0.4, 0.5);
       sfx.near();
-      if (tutorial && world.rollsThisAir === 0) tip("DOUBLE-TAP NOW!", "to do a barrel roll", 1600);
+      if (world.rollsThisAir === 0) hint("roll", "<b>Double-tap</b> in the air to barrel roll", 2200);
       break;
     case "roll":
       runRolls++;
       sfx.roll();
       showTrick(ev.rolls, ev.mult, ev.bonus);
-      if (tutorial) tip(ev.rolls > 1 ? "COMBO!" : "NOW LAND FLAT", "Land level to bank the coins. Coming down steep? Tap the jets.", 2600);
+      hint("flat", "<b>Land flat</b> to bank it. Too steep? Tap the jets", 2600);
       break;
     case "rollLost":
       endTrick("lost");
@@ -490,10 +474,8 @@ function handle(ev: Ev): void {
       endTrick("banked");
       fx.text(1, world.alt + v.height + 2.4, `+${ev.bonus}`, "#ffe066", true);
       save.stats.cleanRolls++;
-      if (tutorial) {
-        tip("BANKED!", save.stats.cleanRolls >= 3 ? "You've got it. Chain rolls for a bigger multiplier." : `Coins ×${ev.mult} from now on, until a bad landing`, 2200);
-        if (save.stats.cleanRolls >= 3) tutorial = false;
-      }
+      runBanked++;
+      hint("banked", `Banked! Coins now count <b>×${ev.mult}</b> until a rough landing`, 2400);
       fx.burst(world.x, 0.4, "glint", 16, 7, "#ffe066", 0.3, 0.6);
       fx.add({ kind: "ring", x: world.x, y: world.alt + v.height / 2, size: 0.6, grow: 10, max: 0.45, col: "#ffe066" });
       fx.kick(0.15);
@@ -505,7 +487,7 @@ function handle(ev: Ev): void {
     case "sloppy":
       endTrick("lost");
       fx.text(1, world.alt + v.height + 2, "SLOPPY LANDING", "#ffb3b3", true);
-      if (tutorial) tip("TOO STEEP!", "Tap the jets just before you touch down to land flat", 2600);
+      hint("steep", "Too steep! <b>Tap the jets</b> just before you land", 2600);
       fx.burst(world.x + v.len * 0.3, 0.2, "spark", 16, 9, "#ffd23f", 0.12, 0.4, 12);
       fx.burst(world.x, 0.1, "dust", 12, 6, "#e1e5ec", 0.35, 0.6);
       fx.kick(0.4);
@@ -548,6 +530,24 @@ function handle(ev: Ev): void {
   }
 }
 
+/** Counts a number up from 0 with a little tick sound. */
+function countUp(el: HTMLElement, to: number, ms: number, fmt: (n: number) => string): void {
+  const t0 = performance.now();
+  let lastTick = 0;
+  el.textContent = fmt(0);
+  const step = (now: number) => {
+    const k = Math.min(1, (now - t0) / ms);
+    const e = 1 - Math.pow(1 - k, 3);
+    el.textContent = fmt(Math.round(to * e));
+    if (to > 0 && now - lastTick > 60 && k < 1) {
+      lastTick = now;
+      sfx.tick();
+    }
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function restartAnim(el: HTMLElement, cls: string): void {
   el.classList.remove(cls);
   void el.offsetWidth;
@@ -558,6 +558,7 @@ function popMult(): void {
   const el = $("multChip");
   el.textContent = "×" + world.mult;
   el.classList.toggle("hidden", world.mult <= 1);
+  el.parentElement!.classList.toggle("boosted", world.mult > 1);
   restartAnim(el, "pop");
 }
 
@@ -598,10 +599,7 @@ function updateHud(force = false): void {
       el.textContent = steep ? "TOO STEEP! TAP JETS" : "LAND FLAT TO BANK IT";
     }
   }
-  if (tutorial && !tutAirHint && !world.onGround && world.alt > 5 && world.rollsThisAir === 0 && !world.crashed) {
-    tutAirHint = true;
-    tip("DOUBLE-TAP IN THE AIR", "to barrel roll for bonus coins", 2000);
-  }
+  if (!world.onGround && world.alt > 5 && world.rollsThisAir === 0 && !world.crashed) hint("roll", "<b>Double-tap</b> in the air to barrel roll", 2200);
   ($("jetFill") as HTMLElement).style.transform = `scaleX(${world.fuel.toFixed(3)})`;
   const low = world.fuel < 0.22 && !world.crashed;
   if (low !== wasLow || force) {
@@ -708,7 +706,7 @@ async function boot(): Promise<void> {
   debugTag();
   goHome();
   requestAnimationFrame(frame);
-  const fonts = ['400 16px "Racing Sans One"', '900 16px "Titillium Web"', '700 16px "Chakra Petch"', '400 16px "Lilita One"', '800 16px "Rubik"'].map((f) => document.fonts.load(f).catch(() => []));
+  const fonts = ['400 16px "Racing Sans One"', '600 16px "Titillium Web"', '700 16px "Titillium Web"', '900 16px "Titillium Web"'].map((f) => document.fonts.load(f).catch(() => []));
   await snap.initSnap();
   saveLoad = (async () => {
     try {
@@ -733,6 +731,7 @@ async function boot(): Promise<void> {
     get world() { return world; },
     get state() { return state; },
     get save() { return save; },
+    view,
     VEHICLES,
     garage,
     start: () => void startRun(),

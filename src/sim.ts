@@ -11,7 +11,8 @@ export const BASE = {
   maxDown: -21,
   tank: 3.4, // seconds of jet on a full tank
   recharge: 0.5, // tanks per second while driving on the road
-  airRecharge: 0.35, // share of that while gliding (in the air, jets off)
+  glide: 0.06, // tanks per second while gliding (in the air, jets off), times the vehicle's glide stat
+  glideCap: 0.5, // gliding only refills up to half a tank: the road is where you fill up
   fuelPickup: 0.5, // tanks per canister
   v0: 12.5, // starting speed, m/s
   vMax: 26, // speed it approaches far down the road
@@ -182,7 +183,7 @@ export class World {
       this.vy = Math.max(BASE.maxDown * Math.sqrt(v.gravity), Math.min(BASE.maxUp, this.vy));
       this.alt += this.vy * dt;
       this.airTime += dt;
-      if (!this.thrusting) this.fuel = Math.min(1, this.fuel + dt * BASE.recharge * BASE.airRecharge * v.recharge);
+      if (!this.thrusting && this.fuel < BASE.glideCap) this.fuel = Math.min(BASE.glideCap, this.fuel + dt * BASE.glide * v.glide);
       const top = this.ceiling - v.height;
       if (this.alt > top) {
         this.alt = top;

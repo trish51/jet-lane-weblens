@@ -24,7 +24,7 @@ function silhouette(img: HTMLCanvasElement | HTMLImageElement): HTMLCanvasElemen
   const c = cv.getContext("2d")!;
   c.drawImage(img, 0, 0);
   c.globalCompositeOperation = "source-atop";
-  c.fillStyle = "rgba(24,44,84,0.88)";
+  c.fillStyle = "rgba(58,64,78,0.96)";
   c.fillRect(0, 0, cv.width, cv.height);
   sil.set(img, cv);
   return cv;
@@ -38,11 +38,11 @@ export class Garage {
   onChange: () => void = () => {};
 
   constructor(private cv: HTMLCanvasElement, private ui: {
-    name: HTMLElement; blurb: HTMLElement; stats: HTMLElement; perks: HTMLElement;
+    name: HTMLElement; state: HTMLElement; blurb: HTMLElement; stats: HTMLElement; perks: HTMLElement;
     action: HTMLButtonElement; play: HTMLButtonElement; dots: HTMLElement; coins: HTMLElement; lock: HTMLElement;
   }) {
     this.c = cv.getContext("2d")!;
-    ui.stats.innerHTML = STATS.map((s) => `<div class="stat"><span>${s.label}</span><div class="stat-bar" data-k="${s.key}">${"<i></i>".repeat(5)}</div></div>`).join("");
+    ui.stats.innerHTML = STATS.map((s) => `<div class="stat-row"><span>${s.label}</span><div class="stat-bar" data-k="${s.key}">${"<i></i>".repeat(5)}</div></div>`).join("");
     ui.dots.innerHTML = VEHICLES.map((_, i) => `<i data-i="${i}"></i>`).join("");
     // swipe
     let x0 = 0, down = false;
@@ -76,6 +76,9 @@ export class Garage {
     const owned = save.unlocked.includes(v.id);
     const sel = save.selected === v.id;
     this.ui.name.textContent = v.name;
+    const st = this.ui.state;
+    st.className = "veh-state " + (sel ? "sel" : owned ? "owned" : "locked");
+    st.innerHTML = sel ? "DRIVING" : owned ? "OWNED" : `<i class="coin-ico"></i>${v.price}`;
     this.ui.blurb.textContent = v.blurb;
     for (const s of STATS) {
       const n = pips(s.val(v));
@@ -103,12 +106,12 @@ export class Garage {
       a.innerHTML = `<i class="coin-ico"></i><span>Unlock ${v.price}</span>`;
       a.className = "btn primary";
     } else {
-      a.innerHTML = `<i class="coin-ico"></i><span>${save.coins} / ${v.price}</span>`;
+      a.innerHTML = `<span>Need ${v.price - save.coins} more</span><i class="coin-ico"></i>`;
       a.disabled = true;
     }
     // PLAY only when the vehicle on show is the one you'll drive
     this.ui.play.disabled = !sel;
-    this.ui.play.classList.toggle("hidden", !owned && save.coins >= v.price);
+    this.ui.play.classList.toggle("hidden", !owned);
   }
 
   /** Buy or select the current vehicle. Returns what happened. */
@@ -151,15 +154,27 @@ export class Garage {
     // the biggest vehicle (the lorry) sets the scale, so sizes compare honestly
     const ppm = Math.min((W * 0.66) / 6.6, (H * 0.6) / 3.1);
     const cx = W / 2, floor = H * 0.84;
-    // spotlight + podium
-    const g = c.createRadialGradient(cx, floor, 4, cx, floor, W * 0.5);
-    g.addColorStop(0, "rgba(255,255,255,0.75)");
+    // spotlight cone from above, a lit floor disc, the shadow
+    const cone = c.createLinearGradient(0, 0, 0, floor);
+    cone.addColorStop(0, "rgba(255,255,255,0.0)");
+    cone.addColorStop(1, "rgba(255,255,255,0.13)");
+    c.fillStyle = cone;
+    c.beginPath();
+    c.moveTo(cx - W * 0.08, 0);
+    c.lineTo(cx + W * 0.08, 0);
+    c.lineTo(cx + W * 0.46, floor);
+    c.lineTo(cx - W * 0.46, floor);
+    c.fill();
+    const g = c.createRadialGradient(cx, floor, 4, cx, floor, W * 0.46);
+    g.addColorStop(0, "rgba(255,255,255,0.28)");
     g.addColorStop(1, "rgba(255,255,255,0)");
     c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
-    c.fillStyle = "rgba(10,40,90,0.18)";
     c.beginPath();
-    c.ellipse(cx, floor + 6, W * 0.38, 12, 0, 0, Math.PI * 2);
+    c.ellipse(cx, floor, W * 0.46, 26, 0, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = "rgba(0,0,0,0.45)";
+    c.beginPath();
+    c.ellipse(cx, floor + 4, W * 0.3, 9, 0, 0, Math.PI * 2);
     c.fill();
     const hover = ppm * 1.0 + Math.sin(this.t * 2.4) * 5 + this.flick * 20;
     const art = vehicleArt(v, ppm * dpr);

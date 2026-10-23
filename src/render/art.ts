@@ -18,7 +18,10 @@ export interface VehArt {
   wheelArt: HTMLCanvasElement;
   nozzles: Nozzle[];
   sprite: boolean;
+  /** the side outline, sampled along the length (metres, vehicle coords): for the 3D roll */
+  profile: Profile;
 }
+export interface Profile { xs: number[]; top: number[]; bot: number[] }
 
 export type Draw = (c: CanvasRenderingContext2D) => void;
 
@@ -470,16 +473,100 @@ function drawWheel(c: CanvasRenderingContext2D, r: number, rim: "plain" | "sport
   c.fillStyle = "#c62828"; c.beginPath(); c.arc(0, 0, r * 0.12, 0, Math.PI * 2); c.fill();
 }
 
-/** Plan views for the roll: roof (seen from above) and underside. len along x, depth along y. */
+/** Plan views for the roll: roof (seen from above) and underside. len along x, depth along y.
+ *  Anything left transparent shows the vehicle as narrower there (noses, the scooter's rider). */
+type PlanFn = (c: CanvasRenderingContext2D, v: Vehicle, len: number, d: number) => void;
+
+function planGrad(c: CanvasRenderingContext2D, col: string, d: number): CanvasGradient {
+  // across the width: darker at both edges, a highlight along the spine
+  const g = c.createLinearGradient(0, 0, 0, d);
+  g.addColorStop(0, shade(col, -0.35));
+  g.addColorStop(0.3, col);
+  g.addColorStop(0.5, shade(col, 0.22));
+  g.addColorStop(0.7, col);
+  g.addColorStop(1, shade(col, -0.35));
+  return g;
+}
+
+const ROOFS: Partial<Record<VehicleId, PlanFn>> = {
+  hero(c, v, len, d) {
+    // wedge plan: full width at the rear, tapering to a rounded nose
+    c.fillStyle = planGrad(c, v.body, d);
+    c.beginPath();
+    c.moveTo(0.08, d * 0.1);
+    c.quadraticCurveTo(0.02, d * 0.5, 0.08, d * 0.9);
+    c.lineTo(3.4, d * 0.97);
+    c.quadraticCurveTo(4.5, d * 0.9, 4.58, d * 0.5);
+    c.quadraticCurveTo(4.5, d * 0.1, 3.4, d * 0.03);
+    c.closePath();
+    c.fill();
+    // engine cover louvres
+    c.fillStyle = "rgba(10,10,14,0.8)";
+    for (let i = 0; i < 6; i++) c.fillRect(0.45 + i * 0.17, d * 0.3, 0.07, d * 0.4);
+    // canopy
+    const g = c.createLinearGradient(1.7, 0, 3.25, 0);
+    g.addColorStop(0, "#1a2433"); g.addColorStop(0.7, "#2c4766"); g.addColorStop(1, "#8fb3d6");
+    c.fillStyle = g;
+    c.beginPath(); c.roundRect(1.7, d * 0.2, 1.55, d * 0.6, d * 0.22); c.fill();
+    c.fillStyle = "rgba(255,255,255,0.35)"; c.fillRect(2.7, d * 0.28, 0.12, d * 0.44);
+    // mirrors, lights
+    c.fillStyle = shade(v.body, -0.2);
+    c.beginPath(); c.ellipse(3.05, d * 0.06, 0.12, 0.06, 0, 0, Math.PI * 2); c.ellipse(3.05, d * 0.94, 0.12, 0.06, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#eaf6ff"; c.fillRect(4.15, d * 0.14, 0.25, 0.08); c.fillRect(4.15, d * 0.86 - 0.08, 0.25, 0.08);
+    c.fillStyle = "#ff2d2d"; c.fillRect(0.07, d * 0.12, 0.06, d * 0.76);
+  },
+  scooter(c, v, len, d) {
+    const g = planGrad(c, v.body, d);
+    c.fillStyle = g;
+    c.beginPath(); c.ellipse(0.5, d / 2, 0.46, d * 0.45, 0, 0, Math.PI * 2); c.fill(); // rear cowl
+    c.fillRect(0.8, d * 0.3, 0.7, d * 0.4); // floorboard
+    c.beginPath(); c.roundRect(1.45, d * 0.22, 0.3, d * 0.56, 0.1); c.fill(); // leg shield
+    c.beginPath(); c.roundRect(1.4, d * 0.38, 0.55, d * 0.24, 0.08); c.fill(); // front fender
+    c.fillStyle = "#6b3f26"; c.beginPath(); c.roundRect(0.28, d * 0.32, 0.6, d * 0.36, 0.08); c.fill(); // seat
+    c.strokeStyle = "#5a6372"; c.lineWidth = 0.05; c.beginPath(); c.moveTo(1.55, d * 0.06); c.lineTo(1.55, d * 0.94); c.stroke(); // bars
+    c.fillStyle = "#2f3a52"; c.beginPath(); c.ellipse(0.75, d / 2, 0.16, d * 0.36, 0, 0, Math.PI * 2); c.fill(); // shoulders
+    c.strokeStyle = "#3a4762"; c.lineWidth = 0.09; c.beginPath(); c.moveTo(0.8, d * 0.22); c.lineTo(1.5, d * 0.12); c.moveTo(0.8, d * 0.78); c.lineTo(1.5, d * 0.88); c.stroke();
+    c.fillStyle = v.accent; c.beginPath(); c.arc(0.84, d / 2, 0.15, 0, Math.PI * 2); c.fill(); // helmet
+    c.fillStyle = "#3b414c"; c.fillRect(0.96, d / 2 - 0.12, 0.05, 0.24);
+  },
+  icecream(c, v, len, d) {
+    c.fillStyle = planGrad(c, v.body, d);
+    c.beginPath(); c.roundRect(0.05, 0.03, len - 0.1, d - 0.06, 0.3); c.fill();
+    c.fillStyle = v.bodyDark;
+    for (let i = 0; i < 7; i++) { c.beginPath(); c.arc(0.3 + i * 0.5, 0.08, 0.2, 0, Math.PI); c.fill(); c.beginPath(); c.arc(0.3 + i * 0.5, d - 0.08, 0.2, Math.PI, 0); c.fill(); }
+    c.fillStyle = glass(c, d * 0.2, d * 0.8); c.beginPath(); c.roundRect(3.75, d * 0.18, 0.55, d * 0.64, 0.12); c.fill();
+    c.fillStyle = "#d9a066"; c.beginPath(); c.arc(1.8, d / 2, 0.3, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#f6a6c8"; c.beginPath(); c.arc(1.8, d / 2, 0.22, 0, Math.PI * 2); c.fill();
+    c.fillStyle = v.accent; c.beginPath(); c.arc(1.82, d / 2, 0.14, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#e8262f"; c.beginPath(); c.arc(1.84, d / 2, 0.06, 0, Math.PI * 2); c.fill();
+  },
+  lorry(c, v, len, d) {
+    c.fillStyle = planGrad(c, v.accent, d);
+    c.beginPath(); c.roundRect(0.05, 0.03, 4.2, d - 0.06, 0.12); c.fill();
+    c.strokeStyle = "rgba(0,0,0,0.14)"; c.lineWidth = 0.05;
+    for (let i = 1; i < 6; i++) { c.beginPath(); c.moveTo(0.05 + i * 0.7, 0.1); c.lineTo(0.05 + i * 0.7, d - 0.1); c.stroke(); }
+    c.fillStyle = planGrad(c, v.body, d);
+    c.beginPath(); c.roundRect(4.35, 0.08, 1.8, d - 0.16, 0.35); c.fill();
+    c.fillStyle = glass(c, d * 0.2, d * 0.8); c.beginPath(); c.roundRect(5.55, d * 0.16, 0.45, d * 0.68, 0.12); c.fill();
+    c.fillStyle = "#ffd23f"; c.fillRect(4.6, d * 0.4, 0.5, d * 0.2);
+  },
+  minibus(c, v, len, d) {
+    c.fillStyle = planGrad(c, v.body, d);
+    c.beginPath(); c.roundRect(0.05, 0.03, len - 0.1, d - 0.06, 0.4); c.fill();
+    c.fillStyle = shade(v.body, 0.35); c.beginPath(); c.roundRect(0.3, d * 0.18, 3.6, d * 0.64, 0.2); c.fill();
+    c.fillStyle = "rgba(0,0,0,0.25)"; c.fillRect(1.0, d * 0.35, 0.5, d * 0.3); c.fillRect(2.4, d * 0.35, 0.5, d * 0.3);
+    c.fillStyle = glass(c, d * 0.2, d * 0.8); c.beginPath(); c.roundRect(4.1, d * 0.14, 0.6, d * 0.72, 0.15); c.fill();
+  },
+};
+
 function roofFace(c: CanvasRenderingContext2D, v: Vehicle, len: number, depth: number): void {
+  const custom = ROOFS[v.id];
+  if (custom) return custom(c, v, len, depth);
   const d = depth;
-  c.fillStyle = bodyGrad(c, v.body, 0, d);
+  c.fillStyle = planGrad(c, v.body, d);
   c.beginPath(); c.roundRect(0.05, 0.02, len - 0.1, d - 0.04, Math.min(0.45, d * 0.3)); c.fill();
-  c.fillStyle = shade(v.body, 0.25); c.fillRect(0.1, d * 0.42, len - 0.25, d * 0.16);
   c.fillStyle = glass(c, d * 0.15, d * 0.85);
   c.beginPath(); c.roundRect(len * 0.42, d * 0.18, len * 0.2, d * 0.64, 0.12); c.fill();
-  c.fillStyle = v.accent; c.fillRect(len * 0.08, d * 0.47, len * 0.84, d * 0.06);
-  c.fillStyle = "#23262e"; c.fillRect(0.06, 0.05, 0.16, d - 0.1);
 }
 
 function underFace(c: CanvasRenderingContext2D, v: Vehicle, len: number, depth: number, wheels: { x: number; r: number }[]): void {
@@ -504,6 +591,35 @@ function underFace(c: CanvasRenderingContext2D, v: Vehicle, len: number, depth: 
 
 const artCache = new Map<string, VehArt>();
 
+/** Samples the side art's outline: for each slice along the length, the top and bottom of the body. */
+function sampleProfile(img: HTMLCanvasElement | HTMLImageElement, ox: number, oy: number, cw: number, ch: number, len: number): Profile {
+  const W = img.width, H = img.height;
+  let data: Uint8ClampedArray;
+  try {
+    const cv = document.createElement("canvas");
+    cv.width = W;
+    cv.height = H;
+    const k = cv.getContext("2d", { willReadFrequently: true })!;
+    k.drawImage(img, 0, 0);
+    data = k.getImageData(0, 0, W, H).data;
+  } catch {
+    return { xs: [0, len], top: [1, 1], bot: [0.2, 0.2] };
+  }
+  const n = Math.max(24, Math.round(len * 14));
+  const xs: number[] = [], top: number[] = [], bot: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const x = (i / n) * len;
+    const px = Math.min(W - 1, Math.max(0, Math.round(((x - ox) / cw) * W)));
+    let t = -1, b = -1;
+    for (let r = 0; r < H; r++) if (data[(r * W + px) * 4 + 3] > 140) { t = r; break; }
+    for (let r = H - 1; r >= 0; r--) if (data[(r * W + px) * 4 + 3] > 140) { b = r; break; }
+    xs.push(x);
+    top.push(t < 0 ? NaN : oy + ch - (t / H) * ch);
+    bot.push(b < 0 ? NaN : oy + ch - ((b + 1) / H) * ch);
+  }
+  return { xs, top, bot };
+}
+
 export function vehicleArt(v: Vehicle, ppm: number): VehArt {
   const key = v.id + "@" + ppm.toFixed(2);
   const hit = artCache.get(key);
@@ -525,12 +641,14 @@ export function vehicleArt(v: Vehicle, ppm: number): VehArt {
     const w = v.len, h = (v.len * meta.h) / meta.w;
     art = {
       side: img, roof, under, ox: 0, oy: 0, cw: w, ch: h, wheels: [], wheelArt, sprite: true,
+      profile: sampleProfile(img, 0, 0, w, h, v.len),
       nozzles: [meta.nozzle ? { x: meta.nozzle[0] * w, y: meta.nozzle[1] * h, a: DOWN, s: 0.45 } : { x: w * 0.3, y: 0.15, a: DOWN, s: 0.45 }],
     };
   } else {
     art = {
       side: sideCv, roof, under, ox: -pad, oy: -pad, cw: spec.len + pad * 2, ch: spec.height + pad * 2,
       wheels: spec.wheels, wheelArt, nozzles, sprite: false,
+      profile: sampleProfile(sideCv, -pad, -pad, spec.len + pad * 2, spec.height + pad * 2, spec.len),
     };
   }
   artCache.set(key, art);

@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Jet Lane</title>
   </head>
-  <body data-ui="a">
+  <body>
     <canvas id="game" aria-label="Jet Lane"></canvas>
     <div id="safeProbe" class="safe-probe" aria-hidden="true"></div>
 
@@ -13,7 +13,7 @@
     <section id="hud" class="hud hidden">
       <div class="hud-top">
         <button id="pauseBtn" class="icon-btn" aria-label="Pause">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1" fill="currentColor"/></svg>
         </button>
         <div class="dist-box">
           <div class="dist"><b id="distNum">0</b><span>m</span></div>
@@ -23,21 +23,16 @@
         <div id="pilotCam" class="pilot-cam"></div>
       </div>
       <div class="hud-row">
-        <div class="coin-chip"><i class="coin-ico"></i><b id="coinNum">0</b></div>
+        <div class="coin-chip"><i class="coin-ico"></i><b id="coinNum">0</b><em id="multChip" class="mult hidden">×2</em></div>
         <div id="jetMeter" class="jet-meter">
           <span class="jet-label">JET</span>
-          <div class="jet-bar"><i id="jetFill"></i></div>
+          <div class="jet-bar"><i id="jetFill"></i><s class="cap" title="Gliding refills up to here"></s></div>
         </div>
       </div>
       <div class="hud-chips">
-        <div id="multChip" class="mult-chip hidden">×1</div>
+        <!-- a barrel roll in the air: what it pays if it lands flat -->
+        <div id="trick" class="trick hidden" aria-live="polite"><b id="trickName">ROLL</b><span id="trickBonus">+6 ×2</span><i id="trickLand">LAND FLAT</i></div>
         <div id="shieldChip" class="shield-chip hidden"><i></i><b>SHIELD</b></div>
-      </div>
-      <!-- A barrel roll in progress: what it will pay if it lands flat -->
-      <div id="trick" class="trick hidden" aria-live="polite">
-        <div id="trickName" class="trick-name">BARREL ROLL</div>
-        <div class="trick-val"><b id="trickBonus">+6</b><span id="trickMult">×2</span></div>
-        <div id="trickLand" class="trick-land">LAND FLAT TO BANK IT</div>
       </div>
       <div id="tip" class="tip hidden"></div>
       <div id="coach" class="coach hidden">
@@ -58,8 +53,8 @@
       </div>
       <div class="home-actions">
         <div class="home-stats">
-          <div class="stat-best"><span class="k">BEST</span><b id="homeBestNum">0</b><span class="u">m</span></div>
-          <div class="stat-coins"><i class="coin-ico"></i><b id="homeCoins">0</b></div>
+          <div id="homeBest" class="stat"><span class="k">BEST</span><b id="homeBestNum">0</b><span class="u">m</span></div>
+          <div class="stat"><i class="coin-ico"></i><b id="homeCoins">0</b></div>
         </div>
         <button id="playBtn" class="btn primary big pulse"><span>PLAY</span></button>
         <div class="btn-row">
@@ -89,11 +84,14 @@
         <div id="garageLock" class="lock hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="2.6" fill="none"/></svg></div>
       </div>
       <div id="garageDots" class="dots"></div>
-      <div class="garage-card panel-lite">
-        <div id="vehName" class="veh-name">Rosso Jet</div>
+      <div class="garage-card">
+        <div class="veh-head">
+          <div id="vehName" class="veh-name">Rosso Jet</div>
+          <div id="vehState" class="veh-state">SELECTED</div>
+        </div>
         <div id="vehBlurb" class="veh-blurb"></div>
-        <div id="vehPerks" class="perks"></div>
         <div id="vehStats" class="stats"></div>
+        <div id="vehPerks" class="perks"></div>
         <div class="btn-row garage-actions">
           <button id="garageAction" class="btn secondary"><span>Selected ✓</span></button>
           <button id="garagePlay" class="btn primary"><span>PLAY</span></button>
@@ -101,13 +99,13 @@
       </div>
     </section>
 
-    <!-- HOW TO PLAY (also shown the first time PLAY is pressed) -->
+    <!-- HOW TO PLAY (the first PLAY shows it over the game, held still) -->
     <section id="help" class="screen dim hidden">
       <div class="panel help">
-        <div class="tag">HOW TO PLAY</div>
+        <div class="panel-title">HOW TO PLAY</div>
         <div class="howto">
           <div class="how"><i class="hi hold"></i><div><b>Hold</b> anywhere to fire the jets. Let go to glide down.</div></div>
-          <div class="how"><i class="hi jet"></i><div>The <b>JET</b> meter refills on the road, slowly while gliding, and with green canisters.</div></div>
+          <div class="how"><i class="hi jet"></i><div>The <b>JET</b> meter fills up on the road. Gliding tops it up to half, slowly. Green canisters help too.</div></div>
           <div class="how"><i class="hi roll"></i><div><b>Double-tap</b> in the air to barrel roll. <b>Land flat</b> to bank bonus coins and raise your multiplier.</div></div>
           <div class="how"><i class="hi coin"></i><div>Spend coins in the <b>Garage</b> on new rides.</div></div>
         </div>
@@ -118,7 +116,7 @@
     <!-- PAUSED -->
     <section id="pause" class="screen dim hidden">
       <div class="panel">
-        <div class="tag">PAUSED</div>
+        <div class="panel-title">PAUSED</div>
         <button id="resumeBtn" class="btn primary"><span>Resume</span></button>
         <button id="quitBtn" class="btn secondary"><span>Home</span></button>
       </div>
@@ -127,16 +125,21 @@
     <!-- GAME OVER -->
     <section id="over" class="screen dim hidden">
       <div class="panel over">
-        <button id="overBoardBtn" class="icon-btn corner" aria-label="Leaderboard">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v4a5 5 0 0 1-10 0zM7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5A3.5 3.5 0 0 1 16.5 11M12 13v4M8.5 20h7l-.8-3H9.3z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>
-        </button>
-        <div id="overFace" class="over-face"></div>
-        <div id="overTitle" class="tag">CRASHED!</div>
-        <div class="over-dist"><b id="overDist">0</b><span>m</span></div>
-        <div id="overBest" class="over-best">BEST <b>0</b> m</div>
-        <div class="chips">
-          <span class="chip"><i class="coin-ico"></i><b id="overCoins">+0</b></span>
-          <span id="overCombo" class="chip">Best combo ×1</span>
+        <div class="over-head">
+          <div id="overFace" class="over-face"></div>
+          <div id="overTitle" class="panel-title">CRASHED!</div>
+          <button id="overBoardBtn" class="icon-btn" aria-label="Leaderboard">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v4a5 5 0 0 1-10 0zM7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5A3.5 3.5 0 0 1 16.5 11M12 13v4M8.5 20h7l-.8-3H9.3z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+        <div class="over-main">
+          <div class="label">DISTANCE</div>
+          <div class="over-dist"><b id="overDist">0</b><span>m</span></div>
+          <div id="overBest" class="over-best">BEST <b>0</b> m</div>
+        </div>
+        <div class="tiles">
+          <div class="tile"><span class="label">COINS</span><b id="overCoins">+0</b><small id="overCoinTotal">0 in the bank</small></div>
+          <div class="tile"><span class="label">TOP MULTIPLIER</span><b id="overCombo">×1</b><small id="overRolls">no rolls banked</small></div>
         </div>
         <div id="nextUnlock" class="next-unlock hidden"></div>
         <div id="overStatus" class="status-line hidden"></div>
@@ -148,10 +151,9 @@
       </div>
     </section>
 
-    <!-- test builds only: switch between the three UI style options -->
-    <div id="styleSwitch" class="style-switch hidden">
-      <span>Style</span>
-      <button data-ui="a">A</button><button data-ui="b">B</button><button data-ui="c">C</button>
+    <!-- test builds only: compare the trick as a barrel roll or a back flip -->
+    <div id="trickSwitch" class="dev-switch hidden">
+      <span>Trick</span><button data-trick="roll">Roll</button><button data-trick="flip">Flip</button>
     </div>
 
     <div id="carouselOverlay" class="carousel-overlay hidden" aria-hidden="true"><i class="t"></i><i class="l"></i><i class="b"></i></div>

@@ -3,6 +3,7 @@
 import { World, type Ent } from "./sim";
 import { Scene, ROAD, type Layout } from "./render/scene";
 import { Fx } from "./render/fx";
+import { drawRolled } from "./render/roll3d";
 import { vehicleArt, trafficArt, balloonArt, TRAFFIC_COLS, clearArtCaches, drawFlame, type VehArt } from "./render/art";
 import type { Vehicle } from "./vehicles";
 import { dev } from "./config";
@@ -17,6 +18,8 @@ export interface View {
   time: number;
   jetLevel: number; // 0..1 smoothed flame size
   best: number; // the player's best distance (metres): a flag stands there
+  /** test builds: show the trick as a back flip (spin in the screen plane) instead of a barrel roll */
+  flip: boolean;
 }
 
 export class Renderer {
@@ -130,31 +133,21 @@ export class Renderer {
       roll = 0;
     }
     if (w.invuln > 0 || w.crashed) roll = 0;
+    if (view.flip) {
+      rot += roll; // a back flip: nose up and over
+      roll = 0;
+    }
     if (w.invuln > 0 && Math.floor(view.time * 16) % 2 === 0) c.globalAlpha = 0.45;
 
     c.save();
     c.translate(x, yBottom - (h / 2) * ppm);
     c.rotate(-rot);
-    const cos = Math.cos(roll), sin = Math.sin(roll);
-    const D = v.depth;
-
-    // plan face (roof or underside) first, so the side face sits on top where they touch
-    if (Math.abs(sin) > 0.02) {
-      const face = sin > 0 ? art.roof : art.under;
-      const cy = sin > 0 ? (h / 2) * cos : -(h / 2) * cos; // y-up centre of the face
-      const fh = D * Math.abs(sin);
-      c.drawImage(face, (-len / 2) * ppm, -(cy + fh / 2) * ppm, len * ppm, fh * ppm);
-    }
-
-    if (Math.abs(cos) > 0.02) {
-      c.save();
-      c.translate(0, (D / 2) * sin * ppm);
-      c.scale(1, cos);
-      this.drawSideFace(art, v, view, w.thrusting && !w.crashed);
-      c.restore();
+    const jet = w.thrusting && !w.crashed;
+    if (Math.abs(Math.sin(roll)) > 0.01) {
+      drawRolled(c, art, v, roll, ppm, L.dpr, view.wheelRot, (squash) => this.drawFlames(art, v, view, jet, squash));
     } else {
-      // edge-on: flames still show
-      this.drawFlames(art, v, view, w.thrusting && !w.crashed);
+      if (Math.cos(roll) < 0) c.scale(1, -1); // exactly upside down
+      this.drawSideFace(art, v, view, jet);
     }
     c.restore();
     c.globalAlpha = 1;
@@ -195,7 +188,7 @@ export class Renderer {
     void ws;
   }
 
-  private drawFlames(art: VehArt, v: Vehicle, view: View, jet: boolean): void {
+  private drawFlames(art: VehArt, v: Vehicle, view: View, jet: boolean, squash = 1): void {
     const lvl = view.jetLevel;
     if (lvl < 0.03) return;
     const ppm = this.L.ppm;
@@ -206,7 +199,10 @@ export class Renderer {
       const k = n.s / 0.5; // nozzle size relative to a standard pod
       const L = (1.0 + (jet ? 0.45 : 0)) * lvl * flick * ppm * Math.min(1.2, 0.55 + k * 0.45);
       const W = 0.22 * ppm * (0.7 + lvl * 0.3) * Math.min(1.2, k);
-      drawFlame(this.c, (n.x - len / 2) * ppm, -(n.y - h / 2) * ppm, n.a, L, W);
+      // rolled: the nozzle and its flame turn with the body (y squashed by cos of the roll)
+      const dx = Math.cos(n.a), dy = Math.sin(n.a) * squash;
+      const k2 = Math.hypot(dx, dy);
+      drawFlame(this.c, (n.x - len / 2) * ppm, -(n.y - h / 2) * squash * ppm, Math.atan2(dy, dx), L * Math.max(0.25, k2), W);
     }
   }
 

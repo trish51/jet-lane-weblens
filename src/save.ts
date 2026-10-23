@@ -10,7 +10,7 @@ export interface Save {
   selected: VehicleId;
   best: number; // metres
   stats: { runs: number; metres: number; coinsEarned: number; rolls: number; cleanRolls: number; bestCombo: number; nearMisses: number };
-  settings: { muted: boolean; coached: boolean; seenHelp: boolean };
+  settings: { muted: boolean; coached: boolean; seenHelp: boolean; hints: string[] };
 }
 
 export const fresh = (): Save => ({
@@ -20,7 +20,7 @@ export const fresh = (): Save => ({
   selected: "hero",
   best: 0,
   stats: { runs: 0, metres: 0, coinsEarned: 0, rolls: 0, cleanRolls: 0, bestCombo: 1, nearMisses: 0 },
-  settings: { muted: false, coached: false, seenHelp: false },
+  settings: { muted: false, coached: false, seenHelp: false, hints: [] },
 });
 
 export let save: Save = fresh();
