@@ -29,11 +29,11 @@ export type Draw = (c: CanvasRenderingContext2D) => void;
  * A jet flame in screen space: starts at (x, y) and points along `a` (y-up radians, so it is drawn
  * at -a on the y-down canvas). L = length, W = half-width at the nozzle, both in px.
  */
-export function drawFlame(c: CanvasRenderingContext2D, x: number, y: number, a: number, L: number, W: number): void {
+export function drawFlame(c: CanvasRenderingContext2D, x: number, y: number, a: number, L: number, W: number, additive = true): void {
   c.save();
   c.translate(x, y);
   c.rotate(-a);
-  c.globalCompositeOperation = "lighter";
+  if (additive) c.globalCompositeOperation = "lighter";
   const og = c.createLinearGradient(0, 0, L * 1.3, 0);
   og.addColorStop(0, "rgba(255,140,40,0.55)");
   og.addColorStop(1, "rgba(255,80,20,0)");

@@ -139,7 +139,12 @@ const c0 = await page.evaluate(() => window.__jl.world.coins);
 await pick();
 await wait(120);
 ok(await page.evaluate(() => window.__jl.world.shields) === 1 && (await page.evaluate(() => window.__jl.world.coins)) >= c0 + 10, "a second shield doesn't stack on the Rosso Jet: +10 coins instead");
-await page.evaluate(() => { window.__jl.world.shields = 0; });
+// a hit pops the shield instead of crashing
+await page.evaluate(() => { const w = window.__jl.world; w.god = false; w.invuln = 0; w.ents.push({ kind: "cone", x: w.x - 0.3, y: w.alt, w: 0.6, h: 0.85, vx: 0, v: 0, phase: 0, baseY: w.alt, bob: 0 }); });
+await wait(150);
+ok(await page.evaluate(() => !window.__jl.world.crashed && window.__jl.world.shields === 0), "a hit pops the shield instead of crashing");
+await page.evaluate(() => { const w = window.__jl.world; w.god = true; w.shields = 0; });
+await wait(400);
 
 // ---- low jet: the pilot cam worries ----
 await page.evaluate(() => { window.__jl.world.fuel = 0.1; });
@@ -179,6 +184,14 @@ await page.locator("#overGarageBtn").click();
 await wait(400);
 ok(await page.locator("#garage").isVisible(), "garage opens");
 await shot("07-garage");
+const heights = [];
+for (let i = 0; i < 5; i++) {
+  await page.evaluate((i) => { const g = window.__jl.garage; g.idx = i; g.refresh(); }, i);
+  await wait(60);
+  heights.push(Math.round((await page.locator(".garage-card").boundingBox()).height));
+}
+ok(new Set(heights).size === 1, `the garage card is the same height for every vehicle (${heights.join(", ")})`);
+await page.evaluate(() => { const g = window.__jl.garage; g.idx = 0; g.refresh(); });
 await page.locator("#garageNext").click();
 await wait(300);
 ok((await page.locator("#vehName").textContent()) === "Zip Scoot", "next vehicle: Zip Scoot");

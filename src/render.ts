@@ -4,6 +4,7 @@ import { World, type Ent } from "./sim";
 import { Scene, ROAD, type Layout } from "./render/scene";
 import { Fx } from "./render/fx";
 import { drawRolled } from "./render/roll3d";
+import { bubbleArt, drawBubble } from "./render/bubble";
 import { vehicleArt, trafficArt, balloonArt, TRAFFIC_COLS, clearArtCaches, drawFlame, type VehArt } from "./render/art";
 import type { Vehicle } from "./vehicles";
 import { dev } from "./config";
@@ -18,13 +19,20 @@ export interface View {
   time: number;
   jetLevel: number; // 0..1 smoothed flame size
   best: number; // the player's best distance (metres): a flag stands there
-  /** test builds: show the trick as a back flip (spin in the screen plane) instead of a barrel roll */
-  flip: boolean;
 }
 
 export class Renderer {
   L!: Layout;
   scene = new Scene();
+  /** shield bubble animation clocks (seconds since it was blown / popped) */
+  private bubbleGrow = 9;
+  private bubblePop = 9;
+  growBubble(): void {
+    this.bubbleGrow = 0;
+  }
+  popBubble(): void {
+    this.bubblePop = 0;
+  }
   /** canvas text font for the current UI style option; "{s}" is replaced by the size in px */
   font = '700 {s}px sans-serif';
   private f(size: number): string {
@@ -134,10 +142,6 @@ export class Renderer {
       roll = 0;
     }
     if (w.invuln > 0 || w.crashed) roll = 0;
-    if (view.flip) {
-      rot += roll; // a back flip: nose up and over
-      roll = 0;
-    }
     if (w.invuln > 0 && Math.floor(view.time * 16) % 2 === 0) c.globalAlpha = 0.45;
 
     c.save();
@@ -150,9 +154,28 @@ export class Renderer {
       if (Math.cos(roll) < 0) c.scale(1, -1); // exactly upside down
       this.drawSideFace(art, v, view, jet);
     }
+    // the shield: a car-shaped soap bubble, in the vehicle's own frame (tilts and rolls with it)
+    this.bubbleGrow += dt;
+    this.bubblePop += dt;
+    const popping = this.bubblePop < 0.35;
+    if ((w.shields > 0 && !w.crashed) || popping) {
+      c.globalAlpha = 1;
+      const ky = Math.max(0.3, Math.abs(Math.cos(roll)) + ((v.depth * 0.72) / h) * Math.abs(Math.sin(roll)));
+      const b = bubbleArt(art, ppm * L.dpr);
+      let scale = 1, alpha = 1;
+      if (popping) {
+        const k = this.bubblePop / 0.35;
+        scale = 1 + k * 0.35;
+        alpha = 1 - k;
+      } else if (this.bubbleGrow < 0.45) {
+        const k = this.bubbleGrow / 0.45; // inflate with a little overshoot
+        scale = 0.55 + 0.45 * (1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2));
+        alpha = Math.min(1, k * 2);
+      }
+      drawBubble(c, art, b, len, h, ppm, view.time, ky, scale, alpha, w.shields > 1 && !popping);
+    }
     c.restore();
     c.globalAlpha = 1;
-    if (w.shields > 0 && !w.crashed) this.drawAura(x, yBottom - (h / 2) * ppm, v, w.shields, view.time);
 
     // jet smoke & embers from the nozzles (world space; pitch only, close enough)
     if (w.thrusting && !w.crashed) {
@@ -170,43 +193,6 @@ export class Renderer {
         }
       }
     }
-  }
-
-  /** The shield bubble: a see-through blue egg around the vehicle, a second ring when doubled. */
-  private drawAura(cx: number, cy: number, v: Vehicle, n: number, t: number): void {
-    const { c } = this;
-    const ppm = this.L.ppm;
-    const rx = (v.len / 2 + 0.7) * ppm, ry = (Math.max(v.height, 1.3) / 2 + 0.75) * ppm;
-    const pulse = 1 + Math.sin(t * 4) * 0.03;
-    c.save();
-    c.translate(cx, cy);
-    c.scale(pulse, pulse);
-    const g = c.createRadialGradient(0, 0, Math.min(rx, ry) * 0.4, 0, 0, rx);
-    g.addColorStop(0, "rgba(120,200,255,0)");
-    g.addColorStop(0.75, "rgba(120,200,255,0.10)");
-    g.addColorStop(1, "rgba(150,215,255,0.32)");
-    c.fillStyle = g;
-    c.beginPath();
-    c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    c.fill();
-    c.lineWidth = 2.5;
-    c.strokeStyle = "rgba(190,230,255,0.85)";
-    c.stroke();
-    if (n > 1) {
-      c.lineWidth = 2;
-      c.strokeStyle = "rgba(190,230,255,0.6)";
-      c.beginPath();
-      c.ellipse(0, 0, rx + 6, ry + 6, 0, 0, Math.PI * 2);
-      c.stroke();
-    }
-    // a glint sweeping round the rim
-    c.lineWidth = 4;
-    c.strokeStyle = "rgba(255,255,255,0.9)";
-    c.beginPath();
-    const a = (t * 2.2) % (Math.PI * 2);
-    c.ellipse(0, 0, rx, ry, 0, a, a + 0.6);
-    c.stroke();
-    c.restore();
   }
 
   private drawShieldPickup(e: Ent, x: number, y: number, t: number): void {

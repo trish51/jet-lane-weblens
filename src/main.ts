@@ -28,12 +28,6 @@ const fx = new Fx();
 const canvas = $("game") as HTMLCanvasElement;
 const R = new Renderer(canvas, fx);
 R.font = '400 {s}px "Racing Sans One", "Titillium Web", sans-serif';
-// test builds: compare the barrel roll with a back flip (Trick: Roll / Flip)
-function setTrick(flip: boolean): void {
-  view.flip = flip;
-  try { localStorage.setItem("jetlane.trick", flip ? "flip" : "roll"); } catch { /* ignore */ }
-  document.querySelectorAll<HTMLButtonElement>("#trickSwitch button").forEach((b) => b.classList.toggle("on", (b.dataset.trick === "flip") === flip));
-}
 const cam = new PilotCam($("pilotCam"));
 cam.attach($("overFace"));
 const garage = new Garage($("garageCanvas") as HTMLCanvasElement, {
@@ -43,15 +37,8 @@ const garage = new Garage($("garageCanvas") as HTMLCanvasElement, {
 
 let veh: Vehicle = vehicle("hero");
 let world = makeWorld(true);
-const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0, best: 0, flip: false };
+const view: View = { roll: 0, pitch: 0, wheelRot: 0, time: 0, jetLevel: 0, best: 0 };
 let bestAnnounced = false;
-if (DEV_TOOLS) {
-  let t: string | null = null;
-  try { t = localStorage.getItem("jetlane.trick"); } catch { /* ignore */ }
-  setTrick(t === "flip");
-  $("trickSwitch").classList.remove("hidden");
-  document.querySelectorAll<HTMLButtonElement>("#trickSwitch button").forEach((b) => b.addEventListener("click", () => setTrick(b.dataset.trick === "flip")));
-}
 let apOn = dev.autopilot; // test builds: recordings switch it off to end a run
 let crashAt = 0;
 let runNear = 0;
@@ -83,7 +70,6 @@ const SCREENS: Record<State, string[]> = {
 function setState(s: State): void {
   state = s;
   for (const id of ["home", "garage", "help", "hud", "pause", "over"]) $(id).classList.toggle("hidden", !SCREENS[s].includes(id));
-  if (DEV_TOOLS) $("trickSwitch").classList.toggle("hidden", s !== "home" && s !== "garage" && s !== "over");
   document.body.dataset.state = s;
   if (s !== "play") jetSound(0);
   if (s !== "play" && s !== "paused") engine(0, false);
@@ -142,6 +128,7 @@ async function startRun(withHelp = false): Promise<void> {
   lastDist = lastCoins = -1;
   updateHud(true);
   popMult();
+  if (world.shields > 0) R.growBubble();
   cam.mood("calm");
   cam.worried(false);
   $("coach").classList.toggle("hidden", save.settings.coached);
@@ -504,6 +491,11 @@ function handle(ev: Ev): void {
       break;
     case "shield":
       fx.burst(ev.x, ev.y, "spark", 22, 10, "#bfe6ff", 0.14, 0.5, 8);
+      // the bubble pops: it bursts outward and sprays droplets
+      R.popBubble();
+      if (world.shields > 0) window.setTimeout(() => R.growBubble(), 350); // the second skin takes over
+      fx.burst(world.x, world.alt + v.height / 2, "glint", 26, 11, "#d8f0ff", 0.22, 0.5, 6);
+      fx.add({ kind: "ring", x: world.x, y: world.alt + v.height / 2, size: v.len * 0.6, grow: 10, max: 0.3, col: "#e6f6ff" });
       fx.kick(0.5);
       fx.text(0, world.alt + v.height + 1.4, "SHIELD!", "#bfe6ff", true);
       sfx.shield();
@@ -513,6 +505,7 @@ function handle(ev: Ev): void {
     case "shieldup":
       fx.burst(ev.x, ev.y, "glint", 16, 7, "#bfe6ff", 0.35, 0.6);
       fx.add({ kind: "ring", x: ev.x, y: ev.y, size: 0.5, grow: 9, max: 0.45, col: "#bfe6ff" });
+      if (ev.n > 0) R.growBubble(); // blown up around the vehicle
       fx.text(ev.x - world.x, ev.y + 1.4, ev.n < 0 ? "+10" : ev.n > 1 ? "SHIELD ×2!" : "SHIELD!", ev.n < 0 ? "#ffe066" : "#bfe6ff", true);
       sfx.unlock();
       cam.mood("bounce");

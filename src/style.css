@@ -299,24 +299,18 @@ canvas#game { position: fixed; inset: 0; width: 100%; height: 100%; display: blo
 .veh-state.owned { background: #fff; color: var(--ink); }
 .veh-state.locked { background: var(--yellow); color: var(--ink); font-size: 16px; }
 .veh-state .coin-ico { width: 16px; height: 16px; }
-.veh-blurb { font-weight: 600; color: var(--dim); font-size: 15px; margin-top: 6px; }
+.veh-blurb { font-weight: 600; color: var(--dim); font-size: 15px; line-height: 1.3; margin-top: 6px; min-height: calc(2 * 1.3em); }
 .stats { display: grid; gap: 9px; margin-top: 12px; }
 .stat-row { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 12px; font-weight: 900; font-size: 14px; letter-spacing: 1.5px; color: #fff; }
 .stat-bar { height: 12px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .stat-bar i { background: rgba(255, 255, 255, 0.14); transform: skewX(-20deg); }
 .stat-bar i.on { background: var(--yellow); }
-.perks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-.perks:empty { display: none; }
+.perks { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; margin-top: 10px; height: 26px; }
 .perk { background: var(--red); color: #fff; font-weight: 900; font-size: 12px; padding: 3px 10px; letter-spacing: 1px; transform: skewX(-10deg); }
 .garage-actions { margin-top: 14px; }
 .garage-card .btn.secondary::before { background: #fff; box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.5); }
 .garage-card .btn.secondary:disabled::before { background: #4a4f5a; }
 .garage-card .btn.primary:not(:disabled)::before { animation: none; }
-
-/* test builds: Roll / Flip switch */
-.dev-switch { position: fixed; z-index: 60; left: 50%; transform: translateX(-50%); bottom: calc(var(--safe-bottom) + 6px); display: flex; align-items: center; gap: 6px; padding: 5px 8px; background: rgba(0, 0, 0, 0.65); color: #fff; font: 700 13px system-ui, sans-serif; border-radius: 99px; }
-.dev-switch button { padding: 3px 10px; border-radius: 99px; background: rgba(255, 255, 255, 0.15); font: 800 13px system-ui, sans-serif; color: #fff; }
-.dev-switch button.on { background: #fff; color: #000; }
 
 /* dev: ?carousel draws Snapchat's carousel overlay areas */
 .carousel-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 50; }

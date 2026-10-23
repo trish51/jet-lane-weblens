@@ -38,6 +38,8 @@ async function record(name, url, script) {
   fs.mkdirSync(dir);
   await page.goto(`http://localhost:${PORT}/${url}`);
   await page.waitForFunction(() => window.__jl?.ready === true);
+  // a returning player: no how-to card or one-time hints in the footage
+  await page.evaluate(() => { const st = window.__jl.save.settings; st.seenHelp = true; st.coached = true; st.hints = ["roll", "flat", "banked", "steep", "shield"]; });
   await page.evaluate(OVERLAY_JS);
   await page.waitForTimeout(600);
 
@@ -59,6 +61,22 @@ async function record(name, url, script) {
     await page.mouse.click(x, y);
   };
   /** Clear the road ahead and put a ramp there (so every recording gets a jump and a roll). */
+  /** A shield pickup up ahead, at the car's height (to show the bubble). */
+  const shield = (ahead) => page.evaluate((ahead) => {
+    const w = window.__jl.world;
+    const y = Math.max(3, w.alt + 0.5);
+    w.ents = w.ents.filter((e) => !(e.x > w.x + ahead - 6 && e.x < w.x + ahead + 6 && e.y > y - 4 && e.y < y + 4 && e.kind !== "coin"));
+    const e = { kind: "shieldup", x: w.x + ahead, y, w: 1.5, h: 1.5, vx: 0, v: 0, phase: 0, baseY: y, bob: 0 };
+    w.ents.push(e);
+    // it drifts to the car's height so the run picks it up (the footage is about the bubble)
+    const id = setInterval(() => {
+      const W = window.__jl.world;
+      if (e.dead || W !== w) return clearInterval(id);
+      const ty = W.alt + 0.1;
+      e.baseY += (ty - e.baseY) * 0.25;
+      e.y = e.baseY;
+    }, 30);
+  }, ahead);
   const ramp = (ahead) => page.evaluate((ahead) => {
     const w = window.__jl.world;
     const x = w.x + ahead;
@@ -71,7 +89,7 @@ async function record(name, url, script) {
     }
   }, ahead);
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 92, maxWidth: 720, maxHeight: 1280, everyNthFrame: 1 });
-  await script({ page, at, tap, ramp });
+  await script({ page, at, tap, ramp, shield });
   await cdp.send("Page.stopScreencast");
   await ctx.close();
 
@@ -86,30 +104,30 @@ async function record(name, url, script) {
 }
 
 // ~32 s: home, PLAY, a run with two ramps and rolls, the crash and game-over card, then the garage
-const gameplay = await record("gameplay", "?fresh&autopilot&noface&seed=11&coins=160", async ({ page, at, tap, ramp }) => {
+const gameplay = await record("gameplay", "?fresh&autopilot&noface&seed=11&coins=160", async ({ page, at, tap, ramp, shield }) => {
   await at(1800); await tap("#playBtn");
   await at(2300); await page.evaluate(() => window.__jl.press()); // the first hold clears the coach
   await at(5500); await ramp(45);
-  await at(14500); await ramp(45);
+  await at(10500); await shield(30);
+  await at(13000); await ramp(45);
   await page.evaluate(() => { window.__jl.world.god = true; }); // keep the middle of the run clean
-  await at(22000);
+  await at(16500);
   await page.evaluate(() => { window.__jl.world.god = false; window.__jl.autopilot(false); }); // hands off: the next hazard ends it
   await page.waitForFunction(() => window.__jl.state === "over", null, { timeout: 15000 });
-  await page.waitForTimeout(2600);
+  await page.waitForTimeout(2300);
   await tap("#overGarageBtn");
   await page.waitForTimeout(1300); await tap("#garageNext");
   await page.waitForTimeout(1300); await tap("#garageAction");
-  await page.waitForTimeout(1800); await tap("#garageNext");
-  await page.waitForTimeout(1200); await tap("#garageNext");
-  await page.waitForTimeout(1600);
+  await page.waitForTimeout(2200);
 });
 
 // ~8 s Lens preview: straight into gameplay, a ramp and a barrel roll, coins, a near miss or two
-const preview = await record("preview", "?autopilot&noface&god&seed=21", async ({ page, at, ramp }) => {
+const preview = await record("preview", "?fresh&autopilot&noface&god&seed=21", async ({ page, at, ramp, shield }) => {
   await page.evaluate(() => { window.__jl.start(); window.__jl.press(); });
   await page.evaluate(() => { const w = window.__jl.world; w.x += 140; w.startX = 0; w.nextX = w.x + 20; w.skyX = w.x + 14; w.ents = []; });
-  await at(600); await ramp(26);
-  await at(8200);
+  await at(500); await ramp(26);
+  await at(4300); await shield(24);
+  await at(7600);
 });
 
 // README gif: the first ~12 s of the gameplay video, small
