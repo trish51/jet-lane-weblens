@@ -59,6 +59,8 @@ for (const sel of [".logo .l1", ".logo .l2", "#playBtn", "#garageBtn", "#boardBt
 }
 await shot("01-home");
 
+ok(await page.locator("#boardBtn").isDisabled(), "Leaderboard is locked before any score has been sent");
+
 // ---- the home-screen car flies (attract mode) ----
 let airborne = 0;
 for (let i = 0; i < 20; i++) {
@@ -176,6 +178,7 @@ ok(await page.locator("#nextUnlock").isVisible(), "the card names the next vehic
 ok(sv.settings.hints.includes("flat") && sv.settings.hints.includes("banked"), "shown hints are remembered (they show once)");
 const local = await page.evaluate(() => JSON.parse(localStorage.getItem("jetlane.save") || "null"));
 ok(local && local.best === sv.best, "the save is written (local mirror)");
+ok(!(await page.locator("#overBoardBtn").isDisabled()) && sv.boardSent, "the first score sent unlocks the Leaderboard");
 await shot("06-game-over");
 
 // ---- garage: buy + select ----

@@ -88,6 +88,30 @@ function renderHome(): void {
   const nu = nextUnlock();
   $("garageBadge").classList.toggle("hidden", !(nu && save.coins >= nu.price));
   $("muteBtn").classList.toggle("off", isMuted());
+  boardButtons();
+}
+
+/** The Leaderboard buttons stay locked until a score has reached the Snapchat leaderboard
+ *  (before that, the board has nothing to show and tapping did nothing). */
+function boardButtons(): void {
+  for (const id of ["boardBtn", "overBoardBtn"]) {
+    const b = $(id) as HTMLButtonElement;
+    b.disabled = !save.boardSent;
+    b.classList.toggle("locked", !save.boardSent);
+  }
+}
+
+/** Sends the best distance; the first time Snapchat accepts one, the Leaderboard unlocks. */
+function sendBest(statusId?: string): void {
+  if (save.best <= 0) return;
+  void snap.submitBest(save.best).then((r) => {
+    if (statusId) boardStatus(r, statusId);
+    if (r.ok && !save.boardSent) {
+      save.boardSent = true;
+      void persist();
+      boardButtons();
+    }
+  });
 }
 
 /** PLAY. The first time ever, the run opens on the game screen, held still, with the how-to card
@@ -169,7 +193,7 @@ function gameOver(): void {
   s.bestCombo = Math.max(s.bestCombo, world.bestCombo);
   void persist();
   // leaderboard: the best distance, every game over (the board keeps each player's best-ever)
-  if (save.best > 0) void snap.submitBest(save.best).then((r) => boardStatus(r, "overStatus"));
+  sendBest("overStatus");
 
   // the card: distance counts up, then BEST / NEW BEST lands; coins and multiplier as tiles
   countUp($("overDist"), dist, 650, (n) => String(n));
@@ -214,7 +238,7 @@ function boardStatus(r: snap.SubmitResult, id: string): void {
 
 let boardOpening = false;
 async function openLeaderboard(btnId: string, statusId: string): Promise<void> {
-  if (boardOpening) return;
+  if (boardOpening || !save.boardSent) return;
   if (!snap.has("leaderboards")) {
     const el = $(statusId);
     el.textContent = "The leaderboard opens inside Snapchat.";
@@ -735,6 +759,9 @@ async function boot(): Promise<void> {
   })();
   await Promise.all([saveLoad, loadSprites(), ...fonts]);
   if (state === "home") goHome();
+  boardButtons();
+  // a best from before the leaderboard unlock existed (or that never got through): send it now
+  if (!save.boardSent) sendBest();
   if (!dev.noface) {
     let img = await snap.loadBitmoji();
     if (!img && DEV_TOOLS && snap.isStub() && location.search.includes("standin")) img = standIn();

@@ -80,4 +80,22 @@ const r = await p.evaluate(() => {
   return { ...out, skyPerKm: +(out.skySeen / (out.metres / 1000)).toFixed(1), ...window.__jl.laneStats };
 });
 console.log(JSON.stringify(r, null, 1));
+
+// ramps: touching down anywhere on a ramp, right up to the lip, must still launch
+const lip = await p.evaluate(() => {
+  const { World, vehicle } = window.__jl;
+  const res = [];
+  for (const id of ["hero", "scooter", "icecream", "lorry", "minibus"]) for (const at of [1, 4, 6.5, 6.9]) {
+    const w = new World(vehicle(id), 3);
+    w.ceiling = 28; w.god = true; w.x = 200; w.nextX = 1e9; w.skyX = 1e9; w.ents = [];
+    const rx = 220;
+    w.ents.push({ kind: "ramp", x: rx, y: 0, w: 7, h: 2.2, vx: 0, v: 0, phase: 0, baseY: 0, bob: 0 });
+    w.onGround = false; w.speed = 16; w.vy = -6; w.x = rx + at - 0.3; w.alt = (at / 7) * 2.2 + 0.12;
+    let launched = false;
+    for (let i = 0; i < 240; i++) { w.hold = false; w.step(1 / 120); if (w.events.some((e) => e.t === "launch")) launched = true; w.events.length = 0; }
+    res.push(launched);
+  }
+  return res;
+});
+console.log(`ramp landings that launch: ${lip.filter(Boolean).length}/${lip.length}`);
 await b.close();

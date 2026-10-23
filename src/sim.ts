@@ -193,30 +193,39 @@ export class World {
       }
       // the roll
       if (this.roll < this.rollTarget) this.roll = Math.min(this.rollTarget, this.roll + (dt * Math.PI * 2) / BASE.rollTime);
-      const g = this.groundAt(this.x);
+      // touchdown: the body rests on whichever axle meets the surface first (road or ramp)
+      const [gr, gf] = this.axles();
+      const g = Math.max(gr, gf);
       if (this.alt <= g) {
         this.alt = g;
         this.land();
         if (this.crashed) return;
+        this.onRamp = g > 0.001;
+        if (this.onRamp) this.alt = (gr + gf) / 2; // landed on a ramp: ride it (and launch off its lip)
+        this.groundPitch = this.onRamp ? Math.max(0, Math.atan2(gf - gr, this.axleSpan() * 2)) : 0;
       }
     } else {
-      // on the road (or riding up a ramp)
-      const g = this.groundAt(this.x);
-      if (this.onRamp && g === 0) {
-        // off the lip: launch
+      // on the road, or riding up a ramp on both axles
+      const [gr, gf] = this.axles();
+      if (this.onRamp && gf < gr - 0.02) {
+        // the front axle has gone over the lip: launch
         this.onRamp = false;
         this.onGround = false;
         this.airTime = 0;
+        this.rollsThisAir = 0;
         this.vy = Math.min(BASE.maxUp + 2, 10 + this.speed * 0.3);
+        this.groundPitch = 0;
         this.events.push({ t: "launch" });
       } else {
-        this.onRamp = g > 0;
-        this.alt = g;
+        const g = Math.max(gr, gf);
+        this.onRamp = g > 0.001;
+        this.alt = (gr + gf) / 2; // the body sits between its axles; the pitch tilts it onto both
         this.vy = 0;
+        this.groundPitch = this.onRamp ? Math.max(0, Math.atan2(gf - gr, this.axleSpan() * 2)) : 0;
         this.fuel = Math.min(1, this.fuel + dt * BASE.recharge * v.recharge);
       }
     }
-    this.groundPitch = this.onGround && this.onRamp ? this.rampAngle() : 0;
+    if (!this.onGround) this.groundPitch = 0;
 
     this.moveEnts(dt);
     spawnAhead(this);
@@ -229,9 +238,15 @@ export class World {
     return 0;
   }
 
-  private rampAngle(): number {
-    for (const e of this.ents) if (e.kind === "ramp" && this.x >= e.x && this.x < e.x + e.w) return Math.atan2(e.h, e.w);
-    return 0;
+  /** Half the distance between the axles (metres), for the two-point ground contact. */
+  private axleSpan(): number {
+    return this.veh.len * 0.34;
+  }
+
+  /** Surface height under the rear and front axles. */
+  axles(): [number, number] {
+    const s = this.axleSpan();
+    return [this.groundAt(this.x - s), this.groundAt(this.x + s)];
   }
 
   /** Called on every press (main.ts). Two presses close together in the air start a barrel roll. */

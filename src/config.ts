@@ -10,7 +10,7 @@
 // (npm run zip) compiles them out (__DEV_TOOLS__ = false), so with DEBUG = false nothing a player
 // can do turns dev mode on.
 export const DEBUG = false;
-export const BUILD = 8;
+export const BUILD = 9;
 
 // SHIELD_TEST = true  -> shield pickups show up all the time (from 60 m, about every 80 m), to try
 //                        the bubble on every vehicle. A "SHIELD TEST" tag shows on the home screen.
