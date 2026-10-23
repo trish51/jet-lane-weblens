@@ -11,6 +11,7 @@ export const BASE = {
   maxDown: -21,
   tank: 3.4, // seconds of jet on a full tank
   recharge: 0.5, // tanks per second while driving on the road
+  airRecharge: 0.35, // share of that while gliding (in the air, jets off)
   fuelPickup: 0.5, // tanks per canister
   v0: 12.5, // starting speed, m/s
   vMax: 26, // speed it approaches far down the road
@@ -50,7 +51,7 @@ export type Ev =
   | { t: "liftoff" } | { t: "land"; hard: boolean } | { t: "fuel"; x: number; y: number }
   | { t: "crash"; x: number; y: number; kind: Kind } | { t: "shield"; x: number; y: number }
   | { t: "near"; x: number; y: number } | { t: "empty" } | { t: "coin"; x: number; y: number; n: number }
-  | { t: "launch" } | { t: "roll" }
+  | { t: "launch" } | { t: "roll"; rolls: number; mult: number; bonus: number } | { t: "rollLost" }
   | { t: "style"; rolls: number; mult: number; bonus: number } | { t: "sloppy"; rolls: number };
 
 export interface Box { x0: number; x1: number; y0: number; y1: number }
@@ -102,10 +103,13 @@ export class World {
   /** spawn bookkeeping (spawn.ts) */
   nextX = 34;
   skyX = 45;
+  firstRamp = false;
   roadFreeX = 0;
   lastFuelX = 0;
   startX = 0;
   god = false;
+  /** home-screen attract world: no sky hazards, the car can't crash */
+  demo = false;
 
   constructor(readonly veh: Vehicle, seed: number) {
     this.rand = rng(seed);
@@ -178,6 +182,7 @@ export class World {
       this.vy = Math.max(BASE.maxDown * Math.sqrt(v.gravity), Math.min(BASE.maxUp, this.vy));
       this.alt += this.vy * dt;
       this.airTime += dt;
+      if (!this.thrusting) this.fuel = Math.min(1, this.fuel + dt * BASE.recharge * BASE.airRecharge * v.recharge);
       const top = this.ceiling - v.height;
       if (this.alt > top) {
         this.alt = top;
@@ -234,10 +239,23 @@ export class World {
       this.rollTarget += Math.PI * 2;
       this.rollsThisAir++;
       this.lastTap = -9; // a third tap doesn't chain off the same pair
-      this.events.push({ t: "roll" });
+      this.events.push({ t: "roll", ...this.pending()! });
       return;
     }
     this.lastTap = t;
+  }
+
+  /** What a clean landing right now would pay (null when there's no roll to bank). */
+  pending(): { rolls: number; mult: number; bonus: number } | null {
+    const rolls = this.rollsThisAir;
+    if (rolls <= 0) return null;
+    const mult = Math.min(BASE.maxMult, this.mult + rolls);
+    return { rolls, mult, bonus: Math.round(3 * rolls * mult * this.veh.coinMult) };
+  }
+
+  /** How steeply the car is coming down (radians, 0 = level; negative while climbing). */
+  get descent(): number {
+    return Math.atan2(-this.vy, this.speed);
   }
 
   get rolling(): boolean {
@@ -258,21 +276,24 @@ export class World {
         this.crash(null);
         return;
       }
-      this.roll = this.rollTarget = 0;
-      this.rollsThisAir = 0;
       if (angle > BASE.crashLand && !this.god) {
         this.crash(null);
         return;
       }
       if (angle <= BASE.cleanLand) {
-        this.mult = Math.min(BASE.maxMult, this.mult + rolls);
-        const bonus = Math.round(3 * rolls * this.mult * v.coinMult);
+        const p = this.pending()!;
+        this.mult = p.mult;
+        const bonus = p.bonus;
         this.coins += bonus;
         this.styleCoins += bonus;
         this.bestCombo = Math.max(this.bestCombo, this.mult);
+        this.roll = this.rollTarget = 0;
+        this.rollsThisAir = 0;
         this.events.push({ t: "style", rolls, mult: this.mult, bonus });
         this.events.push({ t: "land", hard: false });
       } else {
+        this.roll = this.rollTarget = 0;
+        this.rollsThisAir = 0;
         this.speed *= 0.72;
         this.mult = 1;
         this.events.push({ t: "sloppy", rolls });
@@ -371,6 +392,8 @@ export class World {
   }
 
   crash(e: Ent | null): void {
+    if (this.rollsThisAir > 0) this.events.push({ t: "rollLost" });
+    this.rollsThisAir = 0;
     this.crashed = true;
     this.thrusting = false;
     this.crashTime = 0;

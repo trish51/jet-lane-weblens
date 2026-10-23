@@ -20,8 +20,13 @@
     "vite-plugin-singlefile": "^2.3.0"
   },
   "dependencies": {
+    "@fontsource/chakra-petch": "^5.3.0",
     "@fontsource/fredoka": "^5.3.0",
+    "@fontsource/lilita-one": "^5.3.0",
     "@fontsource/nunito": "^5.3.0",
+    "@fontsource/racing-sans-one": "^5.3.0",
+    "@fontsource/rubik": "^5.3.0",
+    "@fontsource/titillium-web": "^5.3.0",
     "@snap/web-lens-api": "^0.1.2"
   }
 }

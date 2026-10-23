@@ -195,6 +195,10 @@ export function spawnAhead(w: World): void {
       continue;
     }
     if (dist < 60) len = road.cones(w, x, 0); // the first thing you meet: a gentle hop
+    else if (!w.firstRamp) {
+      w.firstRamp = true; // every run gets a ramp early: the place to practise a barrel roll
+      len = ramp(w, x, 0);
+    }
     else {
       const choices: [Pattern, number][] = [[road.cones, 1.2], [road.pothole, 0.9], [road.works, 0.6 + d * 0.4], [road.traffic, 1], [ramp, 0.75]];
       if (d > 0.15) choices.push([combo, d * 1.6]);
@@ -221,7 +225,7 @@ export function spawnAhead(w: World): void {
       continue;
     }
     skyFloor = floorAt(w, x, x + 10);
-    const choices: [Pattern, number][] = [[sky.birds, 1.3], [sky.drones, 0.7 + d], [sky.balloon, 0.55], [sky.coins, 1.3]];
+    const choices: [Pattern, number][] = w.demo ? [[sky.coins, 1]] : [[sky.birds, 1.3], [sky.drones, 0.7 + d], [sky.balloon, 0.55], [sky.coins, 1.3]];
     const len = pick(w, choices)(w, x, d);
     w.skyX = x + len + (15 - 6 * d) + w.rand() * (10 - 3 * d);
   }

@@ -6,6 +6,8 @@ import type { Vehicle, VehicleId } from "../vehicles";
 import { IMG, SPRITE_META } from "../sprites";
 
 export interface Pt { x: number; y: number }
+/** A jet nozzle: where the flame starts (metres, y up) and which way it points (radians, y up). */
+export interface Nozzle extends Pt { a: number; s: number }
 export interface VehArt {
   side: HTMLCanvasElement | HTMLImageElement;
   roof: HTMLCanvasElement;
@@ -14,11 +16,43 @@ export interface VehArt {
   ox: number; oy: number; cw: number; ch: number;
   wheels: { x: number; y: number; r: number }[];
   wheelArt: HTMLCanvasElement;
-  nozzles: Pt[];
+  nozzles: Nozzle[];
   sprite: boolean;
 }
 
 export type Draw = (c: CanvasRenderingContext2D) => void;
+
+/**
+ * A jet flame in screen space: starts at (x, y) and points along `a` (y-up radians, so it is drawn
+ * at -a on the y-down canvas). L = length, W = half-width at the nozzle, both in px.
+ */
+export function drawFlame(c: CanvasRenderingContext2D, x: number, y: number, a: number, L: number, W: number): void {
+  c.save();
+  c.translate(x, y);
+  c.rotate(-a);
+  c.globalCompositeOperation = "lighter";
+  const og = c.createLinearGradient(0, 0, L * 1.3, 0);
+  og.addColorStop(0, "rgba(255,140,40,0.55)");
+  og.addColorStop(1, "rgba(255,80,20,0)");
+  c.fillStyle = og;
+  c.beginPath();
+  c.moveTo(0, -W * 1.6);
+  c.quadraticCurveTo(L * 0.25, -W * 2.1, L * 1.3, 0);
+  c.quadraticCurveTo(L * 0.25, W * 2.1, 0, W * 1.6);
+  c.fill();
+  const g = c.createLinearGradient(0, 0, L, 0);
+  g.addColorStop(0, "rgba(255,255,255,1)");
+  g.addColorStop(0.25, "rgba(255,240,150,0.95)");
+  g.addColorStop(0.6, "rgba(255,150,40,0.8)");
+  g.addColorStop(1, "rgba(255,70,20,0)");
+  c.fillStyle = g;
+  c.beginPath();
+  c.moveTo(0, -W);
+  c.quadraticCurveTo(L * 0.22, -W * 1.35, L, 0);
+  c.quadraticCurveTo(L * 0.22, W * 1.35, 0, W);
+  c.fill();
+  c.restore();
+}
 
 /** Canvas covering w x h metres at `ppm` px per metre, drawn with y up, origin at (padX, padY). */
 export function mk(w: number, h: number, ppm: number, padX: number, padY: number, draw: Draw): HTMLCanvasElement {
@@ -84,11 +118,15 @@ function arch(c: CanvasRenderingContext2D, x: number, r: number, y: number): voi
   c.fill();
 }
 
-/** Thruster pod: metal can with a dark nozzle pointing back-down. Returns the nozzle tip. */
-function thruster(c: CanvasRenderingContext2D, x: number, y: number, s: number, accent: string): Pt {
+/** Down-blowing lift jets: flames point mostly down (they lift the vehicle) and a little back. */
+export const DOWN = Math.PI * 1.5 - 0.35; // 70° below horizontal, leaning back
+
+/** Thruster pod: metal can with a dark bell, nozzle pointing along `a` (y-up radians). */
+function thruster(c: CanvasRenderingContext2D, x: number, y: number, s: number, accent: string, a = DOWN): Nozzle {
+  const th = a - Math.PI; // the pod's bell faces -x before rotating
   c.save();
   c.translate(x, y);
-  c.rotate(0.55); // nozzle aims back and down
+  c.rotate(th);
   const g = c.createLinearGradient(0, s * 0.32, 0, -s * 0.32);
   g.addColorStop(0, "#f4f7fb");
   g.addColorStop(0.5, "#9aa6b5");
@@ -99,90 +137,216 @@ function thruster(c: CanvasRenderingContext2D, x: number, y: number, s: number, 
   c.fill();
   c.fillStyle = accent;
   c.fillRect(s * 0.42, -s * 0.3, s * 0.12, s * 0.6);
-  // bell
   c.fillStyle = "#2b2f38";
   poly(c, [-s * 0.18, -s * 0.24, -s * 0.5, -s * 0.36, -s * 0.5, s * 0.36, -s * 0.18, s * 0.24]);
   c.fill();
   c.fillStyle = "#ff9d3c";
   c.fillRect(-s * 0.52, -s * 0.26, s * 0.06, s * 0.52);
   c.restore();
-  return { x: x - Math.cos(0.55) * s * 0.5, y: y - Math.sin(0.55) * s * 0.5 };
+  return { x: x + Math.cos(a) * s * 0.5, y: y + Math.sin(a) * s * 0.5, a, s: s * 0.8 };
+}
+
+/** A flush jet port in the bodywork: a dark slot with a hot rim, blowing along `a`. */
+function port(c: CanvasRenderingContext2D, x: number, y: number, w: number, a = DOWN): Nozzle {
+  c.fillStyle = "#14161b";
+  c.beginPath(); c.ellipse(x, y, w / 2, w * 0.16, 0, 0, Math.PI * 2); c.fill();
+  c.strokeStyle = "#ff8a3c"; c.lineWidth = w * 0.07;
+  c.beginPath(); c.ellipse(x, y, w / 2 - w * 0.05, w * 0.12, 0, Math.PI, Math.PI * 2); c.stroke();
+  return { x, y: y - w * 0.1, a, s: w * 0.9 };
 }
 
 interface SideSpec {
   len: number; height: number;
   wheels: { x: number; y: number; r: number }[];
-  draw: (c: CanvasRenderingContext2D, v: Vehicle) => Pt[]; // returns nozzle tips
+  draw: (c: CanvasRenderingContext2D, v: Vehicle) => Nozzle[]; // returns the jet nozzles
+  rim?: "sport" | "classic";
 }
 
 const SIDES: Record<VehicleId, SideSpec> = {
   hero: {
-    len: 4.4, height: 1.25,
-    wheels: [{ x: 0.95, y: 0.35, r: 0.35 }, { x: 3.5, y: 0.33, r: 0.33 }],
+    // a sleek, low, mid-engine supercar (original design): long wedge nose, cab pushed forward,
+    // scooped side intake, short clipped tail. Lift jets blow down from ports in the side skirt.
+    len: 4.6, height: 1.16,
+    rim: "sport",
+    wheels: [{ x: 1.0, y: 0.36, r: 0.36 }, { x: 3.68, y: 0.35, r: 0.35 }],
     draw(c, v) {
-      // rear wing (behind the body)
-      c.fillStyle = "#23262e";
-      poly(c, [0.32, 0.9, 0.42, 1.18, 0.5, 1.18, 0.5, 0.9]); c.fill();
-      const noz = [thruster(c, 0.18, 0.62, 0.62, v.accent)];
-      // body
-      const outline = [0.12, 0.3, 0.06, 0.5, 0.1, 0.86, 0.75, 0.97, 1.5, 1.2, 2.15, 1.25, 2.55, 1.13, 2.95, 0.94, 3.75, 0.76, 4.32, 0.56, 4.4, 0.4, 4.3, 0.28, 0.2, 0.25];
-      c.fillStyle = bodyGrad(c, v.body, 0.25, 1.25);
-      smooth(c, outline); c.fill();
-      // lower sill (darker) and side intake
-      c.fillStyle = shade(v.body, -0.45);
-      poly(c, [0.5, 0.28, 4.0, 0.28, 3.9, 0.42, 0.6, 0.45]); c.fill();
-      c.fillStyle = "#16181e";
-      smooth(c, [1.55, 0.62, 2.1, 0.86, 2.3, 0.6, 1.9, 0.5]); c.fill();
-      // shoulder highlight
-      c.strokeStyle = "rgba(255,255,255,0.55)"; c.lineWidth = 0.05;
-      c.beginPath(); c.moveTo(0.5, 0.86); c.quadraticCurveTo(2.2, 0.98, 4.0, 0.68); c.stroke();
-      // glass
-      c.fillStyle = glass(c, 0.9, 1.22);
-      smooth(c, [1.38, 1.0, 1.62, 1.16, 2.15, 1.21, 2.55, 1.1, 2.88, 0.93, 2.2, 0.92]); c.fill();
-      c.strokeStyle = shade(v.body, -0.35); c.lineWidth = 0.05;
-      c.beginPath(); c.moveTo(2.15, 1.2); c.lineTo(2.18, 0.93); c.stroke();
-      c.fillStyle = "rgba(255,255,255,0.6)";
-      poly(c, [2.3, 1.15, 2.42, 1.12, 2.2, 0.96, 2.1, 0.97]); c.fill();
-      // door line + handle
-      c.strokeStyle = "rgba(60,0,0,0.35)"; c.lineWidth = 0.025;
-      c.beginPath(); c.moveTo(2.95, 0.9); c.lineTo(2.85, 0.45); c.moveTo(1.5, 0.95); c.lineTo(1.5, 0.48); c.stroke();
-      // accent stripe
-      c.fillStyle = v.accent;
-      poly(c, [0.3, 0.72, 4.15, 0.6, 4.2, 0.55, 0.3, 0.66]); c.fill();
-      // lights
-      c.fillStyle = "#fff6c9"; smooth(c, [4.05, 0.66, 4.33, 0.56, 4.3, 0.5, 4.02, 0.6]); c.fill();
-      c.fillStyle = "#ff3b3b"; c.fillRect(0.06, 0.7, 0.1, 0.12);
+      const red = v.body;
+      // body silhouette
+      c.beginPath();
+      c.moveTo(0.2, 0.24);
+      c.lineTo(0.1, 0.36);
+      c.quadraticCurveTo(0.04, 0.5, 0.06, 0.64); // tail face, tucked under
+      c.lineTo(0.1, 0.72); // ducktail lip
+      c.quadraticCurveTo(0.7, 0.8, 1.2, 0.86); // rear deck over the haunch
+      c.quadraticCurveTo(1.45, 0.9, 1.6, 0.98); // engine cover
+      c.quadraticCurveTo(1.9, 1.14, 2.35, 1.16); // roof
+      c.quadraticCurveTo(2.62, 1.16, 2.8, 1.06);
+      c.quadraticCurveTo(3.15, 0.86, 3.45, 0.78); // windscreen into the bonnet
+      c.quadraticCurveTo(4.05, 0.66, 4.45, 0.5); // long bonnet
+      c.quadraticCurveTo(4.6, 0.44, 4.58, 0.36); // nose
+      c.lineTo(4.5, 0.22);
+      c.lineTo(0.18, 0.22);
+      c.closePath();
+      const g = c.createLinearGradient(0, 1.16, 0, 0.22);
+      g.addColorStop(0, shade(red, 0.38));
+      g.addColorStop(0.28, shade(red, 0.08));
+      g.addColorStop(0.62, red);
+      g.addColorStop(1, shade(red, -0.5));
+      c.fillStyle = g;
+      c.fill();
+      // long reflection along the shoulder
+      c.strokeStyle = "rgba(255,255,255,0.55)"; c.lineWidth = 0.035;
+      c.beginPath(); c.moveTo(0.3, 0.72); c.quadraticCurveTo(2.2, 0.84, 4.3, 0.55); c.stroke();
+      // muscular rear haunch catching the light
+      c.fillStyle = "rgba(255,255,255,0.12)";
+      c.beginPath(); c.ellipse(1.0, 0.7, 0.62, 0.12, -0.04, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = "rgba(255,255,255,0.22)"; c.lineWidth = 0.09;
+      c.beginPath(); c.moveTo(1.7, 1.02); c.quadraticCurveTo(2.3, 1.12, 2.75, 1.03); c.stroke();
+      // side intake scoop ahead of the rear wheel
+      c.fillStyle = shade(red, -0.55);
+      c.beginPath();
+      c.moveTo(1.48, 0.84);
+      c.quadraticCurveTo(2.2, 0.82, 2.55, 0.6);
+      c.quadraticCurveTo(2.1, 0.66, 1.62, 0.5);
+      c.quadraticCurveTo(1.5, 0.66, 1.48, 0.84);
+      c.fill();
+      c.fillStyle = "#121318";
+      c.beginPath();
+      c.moveTo(1.56, 0.78);
+      c.quadraticCurveTo(1.6, 0.64, 1.68, 0.56);
+      c.quadraticCurveTo(1.95, 0.64, 2.2, 0.66);
+      c.quadraticCurveTo(1.85, 0.74, 1.56, 0.78);
+      c.fill();
+      // glass: one dark canopy with a sharp highlight
+      c.beginPath();
+      c.moveTo(1.72, 0.98);
+      c.quadraticCurveTo(1.98, 1.1, 2.36, 1.11);
+      c.quadraticCurveTo(2.6, 1.11, 2.74, 1.03);
+      c.quadraticCurveTo(3.0, 0.88, 3.22, 0.82);
+      c.quadraticCurveTo(2.5, 0.84, 1.72, 0.98);
+      const gl = c.createLinearGradient(0, 1.11, 0, 0.82);
+      gl.addColorStop(0, "#6f8fae");
+      gl.addColorStop(0.4, "#24364c");
+      gl.addColorStop(1, "#0d1622");
+      c.fillStyle = gl;
+      c.fill();
+      c.fillStyle = "rgba(255,255,255,0.5)";
+      poly(c, [2.42, 1.08, 2.56, 1.07, 2.34, 0.88, 2.22, 0.89]); c.fill();
+      // B-pillar and mirror
+      c.strokeStyle = shade(red, -0.45); c.lineWidth = 0.035;
+      c.beginPath(); c.moveTo(2.28, 1.1); c.lineTo(2.22, 0.88); c.stroke();
+      c.fillStyle = shade(red, -0.2);
+      c.beginPath(); c.ellipse(3.08, 0.9, 0.11, 0.05, -0.2, 0, Math.PI * 2); c.fill();
+      // door seam
+      c.strokeStyle = "rgba(40,0,0,0.35)"; c.lineWidth = 0.02;
+      c.beginPath(); c.moveTo(2.95, 0.82); c.quadraticCurveTo(2.9, 0.55, 2.98, 0.32); c.stroke();
+      // black lower body: side skirt, splitter, diffuser
+      c.fillStyle = "#1b1d23";
+      poly(c, [1.36, 0.22, 3.3, 0.22, 3.28, 0.32, 1.38, 0.33]); c.fill();
+      poly(c, [4.0, 0.22, 4.52, 0.22, 4.6, 0.26, 4.05, 0.28]); c.fill();
+      poly(c, [0.2, 0.22, 0.6, 0.22, 0.6, 0.3, 0.12, 0.36]); c.fill();
+      c.strokeStyle = "#3a3e47"; c.lineWidth = 0.02;
+      c.beginPath(); for (const x of [0.28, 0.38, 0.48]) { c.moveTo(x, 0.23); c.lineTo(x, 0.32); } c.stroke();
+      // lights: slim LED headlight, thin tail light bar
+      c.fillStyle = "#eaf6ff";
+      poly(c, [4.08, 0.6, 4.42, 0.5, 4.46, 0.47, 4.12, 0.56]); c.fill();
+      c.fillStyle = "#ff2d2d";
+      poly(c, [0.06, 0.6, 0.22, 0.66, 0.22, 0.69, 0.07, 0.66]); c.fill();
       // arches
       for (const w of SIDES.hero.wheels) arch(c, w.x, w.r, w.y - 0.02);
-      return noz;
+      // lift jets in the side skirt, either side of the middle
+      return [port(c, 1.62, 0.23, 0.34), port(c, 3.08, 0.23, 0.3)];
     },
   },
   scooter: {
-    len: 2.1, height: 1.55,
-    wheels: [{ x: 0.35, y: 0.28, r: 0.28 }, { x: 1.78, y: 0.28, r: 0.28 }],
+    // a classic Italian-style step-through scooter (original design): round rear cowl hiding the
+    // back wheel, low floorboard, wide curved leg shield, fender over the front wheel.
+    len: 2.0, height: 1.62,
+    rim: "classic",
+    wheels: [{ x: 1.66, y: 0.22, r: 0.22 }], // the back wheel sits under the cowl (drawn in place)
     draw(c, v) {
-      const noz = [thruster(c, 0.12, 0.72, 0.5, v.accent)];
-      // body shell
-      c.fillStyle = bodyGrad(c, v.body, 0.3, 1.0);
-      smooth(c, [0.05, 0.45, 0.1, 0.85, 0.6, 0.92, 1.1, 0.62, 1.55, 0.62, 1.7, 1.2, 1.9, 1.25, 1.95, 0.55, 1.8, 0.35, 0.3, 0.32]); c.fill();
-      // seat + rider shape (helmeted, original)
-      c.fillStyle = "#2b2f38"; c.beginPath(); c.roundRect(0.35, 0.9, 0.7, 0.14, 0.06); c.fill();
-      c.fillStyle = "#394150"; smooth(c, [0.55, 1.0, 0.75, 1.36, 1.05, 1.3, 1.25, 1.05, 1.0, 0.95]); c.fill();
-      c.fillStyle = v.accent; c.beginPath(); c.arc(0.88, 1.47, 0.17, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "#1d3550"; c.beginPath(); c.arc(0.96, 1.47, 0.1, -1.2, 1.2); c.fill();
-      // handlebar column
-      c.strokeStyle = "#5a6372"; c.lineWidth = 0.07;
-      c.beginPath(); c.moveTo(1.75, 1.2); c.lineTo(1.6, 1.42); c.lineTo(1.45, 1.42); c.stroke();
-      c.fillStyle = "#fff6c9"; c.beginPath(); c.ellipse(1.92, 1.0, 0.06, 0.1, 0, 0, Math.PI * 2); c.fill();
-      c.fillStyle = "rgba(255,255,255,0.5)"; c.fillRect(0.2, 0.75, 0.5, 0.04);
-      return noz;
+      const body = v.body;
+      const g = bodyGrad(c, body, 0.25, 1.2);
+      // back wheel, mostly hidden by the cowl
+      c.save(); c.translate(0.46, 0.22); drawWheel(c, 0.22, "classic"); c.restore();
+      // rear cowl: the round bulge over the engine and back wheel
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(0.14, 0.3);
+      c.bezierCurveTo(-0.02, 0.5, 0.06, 0.88, 0.46, 0.9);
+      c.lineTo(0.94, 0.88);
+      c.bezierCurveTo(1.04, 0.72, 1.0, 0.42, 0.86, 0.3);
+      c.bezierCurveTo(0.76, 0.28, 0.64, 0.27, 0.46, 0.27);
+      c.bezierCurveTo(0.3, 0.27, 0.2, 0.28, 0.14, 0.3);
+      c.fill();
+      c.strokeStyle = "rgba(255,255,255,0.6)"; c.lineWidth = 0.025;
+      c.beginPath(); c.moveTo(0.18, 0.66); c.quadraticCurveTo(0.5, 0.72, 0.92, 0.66); c.stroke();
+      c.fillStyle = "rgba(255,255,255,0.16)";
+      c.beginPath(); c.ellipse(0.42, 0.74, 0.28, 0.08, -0.1, 0, Math.PI * 2); c.fill();
+      // floorboard
+      c.fillStyle = shade(body, -0.25);
+      c.beginPath(); c.roundRect(0.8, 0.28, 0.74, 0.1, 0.04); c.fill();
+      c.fillStyle = "#2b2f38"; c.fillRect(0.84, 0.37, 0.64, 0.025);
+      // wide leg shield sweeping up to the headset
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(1.42, 0.3);
+      c.bezierCurveTo(1.5, 0.6, 1.5, 0.95, 1.5, 1.18);
+      c.lineTo(1.74, 1.18);
+      c.bezierCurveTo(1.76, 0.86, 1.72, 0.52, 1.6, 0.3);
+      c.closePath();
+      c.fill();
+      c.fillStyle = "rgba(255,255,255,0.2)";
+      c.beginPath(); c.moveTo(1.68, 1.12); c.quadraticCurveTo(1.7, 0.7, 1.6, 0.4); c.lineTo(1.64, 0.4); c.quadraticCurveTo(1.74, 0.7, 1.72, 1.12); c.fill();
+      // front fender over the wheel
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(1.4, 0.34);
+      c.bezierCurveTo(1.44, 0.58, 1.9, 0.58, 1.94, 0.34);
+      c.lineTo(1.86, 0.34);
+      c.bezierCurveTo(1.82, 0.48, 1.5, 0.48, 1.48, 0.34);
+      c.closePath();
+      c.fill();
+      // headset with a round headlight, bars, mirror
+      c.fillStyle = shade(body, 0.12);
+      c.beginPath(); c.roundRect(1.48, 1.14, 0.32, 0.17, 0.08); c.fill();
+      c.fillStyle = "#e9eef5"; c.beginPath(); c.arc(1.79, 1.22, 0.075, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#fff6c9"; c.beginPath(); c.arc(1.8, 1.22, 0.048, 0, Math.PI * 2); c.fill();
+      c.strokeStyle = "#5a6372"; c.lineWidth = 0.035;
+      c.beginPath(); c.moveTo(1.52, 1.28); c.lineTo(1.38, 1.31); c.moveTo(1.6, 1.3); c.lineTo(1.64, 1.45); c.stroke();
+      c.fillStyle = "#c9d2df"; c.beginPath(); c.ellipse(1.65, 1.47, 0.045, 0.03, 0, 0, Math.PI * 2); c.fill();
+      // seat
+      c.fillStyle = "#6b3f26";
+      c.beginPath(); c.roundRect(0.26, 0.88, 0.62, 0.1, 0.05); c.fill();
+      c.fillStyle = "rgba(255,255,255,0.18)"; c.fillRect(0.32, 0.95, 0.5, 0.02);
+      c.fillStyle = "#ff3b3b"; c.beginPath(); c.ellipse(0.06, 0.58, 0.03, 0.06, 0, 0, Math.PI * 2); c.fill();
+      // rider: jeans to the floorboard, navy jacket, arm to the bars, cream open-face helmet + goggles
+      c.lineCap = "round";
+      c.strokeStyle = "#3b5b8a"; c.lineWidth = 0.15;
+      c.beginPath(); c.moveTo(0.64, 1.0); c.lineTo(1.08, 0.9); c.lineTo(1.12, 0.44); c.stroke();
+      c.fillStyle = "#1f2430"; c.beginPath(); c.roundRect(1.06, 0.36, 0.22, 0.08, 0.03); c.fill();
+      c.fillStyle = "#2f3a52";
+      c.beginPath();
+      c.moveTo(0.5, 0.96); c.lineTo(0.86, 0.96); c.lineTo(0.98, 1.3); c.quadraticCurveTo(0.78, 1.42, 0.62, 1.32);
+      c.closePath(); c.fill();
+      c.strokeStyle = "#3a4762"; c.lineWidth = 0.1;
+      c.beginPath(); c.moveTo(0.88, 1.27); c.lineTo(1.16, 1.18); c.lineTo(1.38, 1.29); c.stroke();
+      c.fillStyle = "#f2c9a0"; c.beginPath(); c.arc(1.38, 1.29, 0.04, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#f2c9a0"; c.beginPath(); c.arc(0.88, 1.46, 0.12, 0, Math.PI * 2); c.fill();
+      c.fillStyle = v.accent;
+      c.beginPath(); c.arc(0.84, 1.49, 0.15, -0.25, Math.PI * 1.15); c.closePath(); c.fill();
+      c.fillStyle = shade(v.accent, -0.15); c.fillRect(0.7, 1.47, 0.24, 0.025);
+      c.fillStyle = "#3b414c"; c.beginPath(); c.roundRect(0.9, 1.48, 0.13, 0.065, 0.02); c.fill();
+      c.fillStyle = "#9fd8ff"; c.fillRect(0.94, 1.49, 0.07, 0.045);
+      // lift jet under the floorboard
+      return [port(c, 1.12, 0.27, 0.3)];
     },
   },
   minibus: {
     len: 5.0, height: 2.3,
     wheels: [{ x: 0.95, y: 0.36, r: 0.36 }, { x: 4.0, y: 0.36, r: 0.36 }],
     draw(c, v) {
-      const noz = [thruster(c, 0.12, 0.65, 0.7, v.accent), thruster(c, 0.2, 1.75, 0.55, v.accent)];
+      const noz = [thruster(c, 0.18, 0.55, 0.7, v.accent, Math.PI + 1.0), thruster(c, 0.2, 1.7, 0.55, v.accent, Math.PI + 0.75)];
       c.fillStyle = bodyGrad(c, v.body, 0.28, 2.3);
       c.beginPath(); c.roundRect(0.05, 0.28, 4.8, 2.0, 0.35); c.fill();
       c.beginPath(); c.roundRect(3.9, 0.28, 1.08, 1.25, 0.3); c.fill();
@@ -203,7 +367,7 @@ const SIDES: Record<VehicleId, SideSpec> = {
     len: 4.8, height: 2.45,
     wheels: [{ x: 0.95, y: 0.35, r: 0.35 }, { x: 3.85, y: 0.35, r: 0.35 }],
     draw(c, v) {
-      const noz = [thruster(c, 0.12, 0.65, 0.7, v.accent)];
+      const noz = [thruster(c, 0.18, 0.55, 0.7, v.accent, Math.PI + 1.0)];
       c.fillStyle = bodyGrad(c, v.body, 0.28, 2.2);
       c.beginPath(); c.roundRect(0.05, 0.28, 3.55, 1.95, 0.25); c.fill();
       c.beginPath(); c.roundRect(3.4, 0.28, 1.35, 1.4, 0.35); c.fill();
@@ -237,7 +401,7 @@ const SIDES: Record<VehicleId, SideSpec> = {
     len: 6.2, height: 2.6,
     wheels: [{ x: 0.9, y: 0.4, r: 0.4 }, { x: 1.85, y: 0.4, r: 0.4 }, { x: 5.25, y: 0.4, r: 0.4 }],
     draw(c, v) {
-      const noz = [thruster(c, 0.1, 0.75, 0.8, "#ffd23f"), thruster(c, 0.12, 2.0, 0.65, "#ffd23f")];
+      const noz = [thruster(c, 0.16, 0.62, 0.8, "#ffd23f", Math.PI + 1.0), thruster(c, 0.14, 1.95, 0.65, "#ffd23f", Math.PI + 0.75)];
       // cargo box
       c.fillStyle = bodyGrad(c, v.accent, 0.5, 2.6);
       c.beginPath(); c.roundRect(0.05, 0.62, 4.2, 1.98, 0.12); c.fill();
@@ -260,9 +424,36 @@ const SIDES: Record<VehicleId, SideSpec> = {
   },
 };
 
-function drawWheel(c: CanvasRenderingContext2D, r: number): void {
+function drawWheel(c: CanvasRenderingContext2D, r: number, rim: "plain" | "sport" | "classic" = "plain"): void {
   c.fillStyle = "#15171c";
   c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill();
+  if (rim === "sport") {
+    // low-profile tyre, big dark multi-spoke rim, red brake caliper
+    c.fillStyle = "#2a2d34";
+    c.beginPath(); c.arc(0, 0, r * 0.8, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#d32f2f";
+    c.beginPath(); c.arc(0, 0, r * 0.58, Math.PI * 0.6, Math.PI * 1.05); c.arc(0, 0, r * 0.42, Math.PI * 1.05, Math.PI * 0.6, true); c.fill();
+    c.strokeStyle = "#9aa3b0"; c.lineWidth = r * 0.07;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      c.beginPath(); c.moveTo(Math.cos(a) * r * 0.16, Math.sin(a) * r * 0.16); c.lineTo(Math.cos(a + 0.12) * r * 0.76, Math.sin(a + 0.12) * r * 0.76); c.stroke();
+    }
+    c.strokeStyle = "#c3cad4"; c.lineWidth = r * 0.05;
+    c.beginPath(); c.arc(0, 0, r * 0.79, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = "#3b414c"; c.beginPath(); c.arc(0, 0, r * 0.15, 0, Math.PI * 2); c.fill();
+    return;
+  }
+  if (rim === "classic") {
+    // small split rim, cream hub
+    c.fillStyle = "#d9dde4";
+    c.beginPath(); c.arc(0, 0, r * 0.62, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#f4efe2";
+    c.beginPath(); c.arc(0, 0, r * 0.4, 0, Math.PI * 2); c.fill();
+    c.fillStyle = "#8d96a3";
+    for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2; c.beginPath(); c.arc(Math.cos(a) * r * 0.5, Math.sin(a) * r * 0.5, r * 0.05, 0, Math.PI * 2); c.fill(); }
+    c.fillStyle = "#5a6372"; c.beginPath(); c.arc(0, 0, r * 0.1, 0, Math.PI * 2); c.fill();
+    return;
+  }
   c.strokeStyle = "#2e323b"; c.lineWidth = r * 0.12;
   c.beginPath(); c.arc(0, 0, r * 0.86, 0, Math.PI * 2); c.stroke();
   const g = c.createRadialGradient(-r * 0.15, r * 0.15, 0, 0, 0, r * 0.62);
@@ -319,10 +510,10 @@ export function vehicleArt(v: Vehicle, ppm: number): VehArt {
   if (hit) return hit;
   const spec = SIDES[v.id];
   const pad = 0.7;
-  let nozzles: Pt[] = [];
+  let nozzles: Nozzle[] = [];
   const sideCv = mk(spec.len + pad * 2, spec.height + pad * 2, ppm, pad, pad, (c) => { nozzles = spec.draw(c, v); });
   const rmax = Math.max(...spec.wheels.map((w) => w.r));
-  const wheelArt = mk(rmax * 2 + 0.1, rmax * 2 + 0.1, ppm, rmax + 0.05, rmax + 0.05, (c) => drawWheel(c, rmax));
+  const wheelArt = mk(rmax * 2 + 0.1, rmax * 2 + 0.1, ppm, rmax + 0.05, rmax + 0.05, (c) => drawWheel(c, rmax, spec.rim));
   const roof = mk(spec.len, v.depth, ppm, 0, 0, (c) => roofFace(c, v, spec.len, v.depth));
   const under = mk(spec.len, v.depth, ppm, 0, 0, (c) => underFace(c, v, spec.len, v.depth, spec.wheels));
 
@@ -334,7 +525,7 @@ export function vehicleArt(v: Vehicle, ppm: number): VehArt {
     const w = v.len, h = (v.len * meta.h) / meta.w;
     art = {
       side: img, roof, under, ox: 0, oy: 0, cw: w, ch: h, wheels: [], wheelArt, sprite: true,
-      nozzles: [meta.nozzle ? { x: meta.nozzle[0] * w, y: meta.nozzle[1] * h } : { x: 0.05, y: Math.min(0.7, h * 0.35) }],
+      nozzles: [meta.nozzle ? { x: meta.nozzle[0] * w, y: meta.nozzle[1] * h, a: DOWN, s: 0.45 } : { x: w * 0.3, y: 0.15, a: DOWN, s: 0.45 }],
     };
   } else {
     art = {

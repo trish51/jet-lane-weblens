@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
     <title>Jet Lane</title>
   </head>
-  <body>
+  <body data-ui="a">
     <canvas id="game" aria-label="Jet Lane"></canvas>
     <div id="safeProbe" class="safe-probe" aria-hidden="true"></div>
 
@@ -15,9 +15,9 @@
         <button id="pauseBtn" class="icon-btn" aria-label="Pause">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor"/></svg>
         </button>
-        <div class="dist-wrap">
+        <div class="dist-box">
           <div class="dist"><b id="distNum">0</b><span>m</span></div>
-          <div id="bestLine" class="best-line">BEST 0 m</div>
+          <div id="bestLine" class="best-line">BEST <b>0</b> m</div>
         </div>
         <!-- Pilot cam: the player's Bitmoji (or Ace) in a cockpit-camera frame -->
         <div id="pilotCam" class="pilot-cam"></div>
@@ -33,6 +33,13 @@
         <div id="multChip" class="mult-chip hidden">×1</div>
         <div id="shieldChip" class="shield-chip hidden"><i></i><b>SHIELD</b></div>
       </div>
+      <!-- A barrel roll in progress: what it will pay if it lands flat -->
+      <div id="trick" class="trick hidden" aria-live="polite">
+        <div id="trickName" class="trick-name">BARREL ROLL</div>
+        <div class="trick-val"><b id="trickBonus">+6</b><span id="trickMult">×2</span></div>
+        <div id="trickLand" class="trick-land">LAND FLAT TO BANK IT</div>
+      </div>
+      <div id="tip" class="tip hidden"></div>
       <div id="coach" class="coach hidden">
         <div class="finger"></div>
         <div class="coach-text"><b>HOLD</b> to fire the jets</div>
@@ -45,24 +52,21 @@
         <button id="helpBtn" class="icon-btn" aria-label="How to play"><b class="q">?</b></button>
         <button id="muteBtn" class="icon-btn" aria-label="Sound on or off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg></button>
       </div>
-      <h1 class="logo" aria-label="Jet Lane">
-        <span class="l1">JET</span>
-        <span class="l2">LANE</span>
-      </h1>
-      <p class="tagline">Hold to fly. Dodge everything.</p>
+      <div class="brand">
+        <h1 class="logo" aria-label="Jet Lane"><span class="l1">JET</span><span class="l2">LANE</span></h1>
+        <p class="tagline"><span>Hold to fly · Double-tap to roll</span></p>
+      </div>
       <div class="home-actions">
         <div class="home-stats">
-          <span>Best <b id="homeBestNum">0</b> m</span>
-          <span><i class="coin-ico"></i> <b id="homeCoins">0</b></span>
+          <div class="stat-best"><span class="k">BEST</span><b id="homeBestNum">0</b><span class="u">m</span></div>
+          <div class="stat-coins"><i class="coin-ico"></i><b id="homeCoins">0</b></div>
         </div>
-        <button id="playBtn" class="btn big pulse">PLAY</button>
+        <button id="playBtn" class="btn primary big pulse"><span>PLAY</span></button>
         <div class="btn-row">
-          <button id="garageBtn" class="btn small sun">Garage<i id="garageBadge" class="badge hidden">NEW</i></button>
-          <button id="boardBtn" class="btn small alt">Leaderboard</button>
+          <button id="garageBtn" class="btn secondary"><span>Garage</span><i id="garageBadge" class="badge hidden">NEW</i></button>
+          <button id="boardBtn" class="btn secondary"><span>Leaderboard</span></button>
         </div>
       </div>
-      <!-- Bottom strip: Snapchat's Lens carousel covers it while people browse Lenses, so only
-           secondary info lives here. -->
       <div class="home-foot">
         <div id="homeStatus" class="status-line hidden"></div>
         <div id="buildTag" class="build-tag hidden"></div>
@@ -72,7 +76,7 @@
     <!-- GARAGE -->
     <section id="garage" class="screen garage hidden">
       <div class="garage-top">
-        <button id="garageBack" class="icon-btn" aria-label="Back">
+        <button id="garageBack" class="icon-btn" aria-label="Back to home">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <div class="garage-title">GARAGE</div>
@@ -85,26 +89,29 @@
         <div id="garageLock" class="lock hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" fill="currentColor"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" stroke="currentColor" stroke-width="2.6" fill="none"/></svg></div>
       </div>
       <div id="garageDots" class="dots"></div>
-      <div class="garage-card">
+      <div class="garage-card panel-lite">
         <div id="vehName" class="veh-name">Rosso Jet</div>
         <div id="vehBlurb" class="veh-blurb"></div>
         <div id="vehPerks" class="perks"></div>
         <div id="vehStats" class="stats"></div>
-        <button id="garageAction" class="btn">Selected ✓</button>
+        <div class="btn-row garage-actions">
+          <button id="garageAction" class="btn secondary"><span>Selected ✓</span></button>
+          <button id="garagePlay" class="btn primary"><span>PLAY</span></button>
+        </div>
       </div>
     </section>
 
-    <!-- HOW TO PLAY -->
+    <!-- HOW TO PLAY (also shown the first time PLAY is pressed) -->
     <section id="help" class="screen dim hidden">
       <div class="panel help">
         <div class="tag">HOW TO PLAY</div>
         <div class="howto">
-          <div class="how"><i class="hi hold"></i><div><b>Hold</b> anywhere to fire the jets. Let go to fall.</div></div>
-          <div class="how"><i class="hi jet"></i><div>The <b>JET</b> meter refills on the road. Grab green canisters for more.</div></div>
-          <div class="how"><i class="hi roll"></i><div><b>Double-tap</b> in the air to barrel roll. Land level for bonus coins and a multiplier.</div></div>
+          <div class="how"><i class="hi hold"></i><div><b>Hold</b> anywhere to fire the jets. Let go to glide down.</div></div>
+          <div class="how"><i class="hi jet"></i><div>The <b>JET</b> meter refills on the road, slowly while gliding, and with green canisters.</div></div>
+          <div class="how"><i class="hi roll"></i><div><b>Double-tap</b> in the air to barrel roll. <b>Land flat</b> to bank bonus coins and raise your multiplier.</div></div>
           <div class="how"><i class="hi coin"></i><div>Spend coins in the <b>Garage</b> on new rides.</div></div>
         </div>
-        <button id="helpClose" class="btn">Got it!</button>
+        <button id="helpClose" class="btn primary"><span>Got it!</span></button>
       </div>
     </section>
 
@@ -112,37 +119,40 @@
     <section id="pause" class="screen dim hidden">
       <div class="panel">
         <div class="tag">PAUSED</div>
-        <button id="resumeBtn" class="btn">Resume</button>
-        <button id="quitBtn" class="btn alt small">Home</button>
+        <button id="resumeBtn" class="btn primary"><span>Resume</span></button>
+        <button id="quitBtn" class="btn secondary"><span>Home</span></button>
       </div>
     </section>
 
     <!-- GAME OVER -->
     <section id="over" class="screen dim hidden">
       <div class="panel over">
-        <button id="overHomeBtn" class="icon-btn corner" aria-label="Home">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 11 12 4l8.5 7M6 9.5V19a1 1 0 0 0 1 1h3.5v-5h3v5H17a1 1 0 0 0 1-1V9.5" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <button id="overBoardBtn" class="icon-btn corner" aria-label="Leaderboard">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v4a5 5 0 0 1-10 0zM7 6H4v1.5A3.5 3.5 0 0 0 7.5 11M17 6h3v1.5A3.5 3.5 0 0 1 16.5 11M12 13v4M8.5 20h7l-.8-3H9.3z" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>
         </button>
         <div id="overFace" class="over-face"></div>
         <div id="overTitle" class="tag">CRASHED!</div>
         <div class="over-dist"><b id="overDist">0</b><span>m</span></div>
-        <div id="overBest" class="over-best">Best 0 m</div>
+        <div id="overBest" class="over-best">BEST <b>0</b> m</div>
         <div class="chips">
-          <span class="chip"><i class="coin-ico"></i> <b id="overCoins">+0</b></span>
+          <span class="chip"><i class="coin-ico"></i><b id="overCoins">+0</b></span>
           <span id="overCombo" class="chip">Best combo ×1</span>
         </div>
-        <div id="nextUnlock" class="next-unlock hidden">
-          <div class="nu-line"><span id="nuName">Zip Scoot</span><b id="nuCount">0 / 150</b></div>
-          <div class="nu-bar"><i id="nuFill"></i></div>
-        </div>
+        <div id="nextUnlock" class="next-unlock hidden"></div>
         <div id="overStatus" class="status-line hidden"></div>
-        <button id="retryBtn" class="btn">Again!</button>
+        <button id="retryBtn" class="btn primary big"><span>RETRY</span></button>
         <div class="btn-row">
-          <button id="overGarageBtn" class="btn small sun">Garage</button>
-          <button id="overBoardBtn" class="btn small alt">Leaderboard</button>
+          <button id="overHomeBtn" class="btn secondary"><span>Home</span></button>
+          <button id="overGarageBtn" class="btn secondary"><span>Garage</span></button>
         </div>
       </div>
     </section>
+
+    <!-- test builds only: switch between the three UI style options -->
+    <div id="styleSwitch" class="style-switch hidden">
+      <span>Style</span>
+      <button data-ui="a">A</button><button data-ui="b">B</button><button data-ui="c">C</button>
+    </div>
 
     <div id="carouselOverlay" class="carousel-overlay hidden" aria-hidden="true"><i class="t"></i><i class="l"></i><i class="b"></i></div>
     <script type="module" src="./src/main.ts"></script>

@@ -1,10 +1,16 @@
 // main.ts — game flow, input, HUD, menus and the frame loop.
-import "@fontsource/fredoka/500.css";
-import "@fontsource/fredoka/600.css";
-import "@fontsource/fredoka/700.css";
-import "@fontsource/nunito/700.css";
-import "@fontsource/nunito/800.css";
-import "@fontsource/nunito/900.css";
+// fonts for the three UI style options (latin only, to keep the Lens small)
+import "@fontsource/racing-sans-one/latin-400.css";
+import "@fontsource/titillium-web/latin-700.css";
+import "@fontsource/titillium-web/latin-900.css";
+import "@fontsource/chakra-petch/latin-500.css";
+import "@fontsource/chakra-petch/latin-600.css";
+import "@fontsource/chakra-petch/latin-700.css";
+import "@fontsource/lilita-one/latin-400.css";
+import "@fontsource/rubik/latin-500.css";
+import "@fontsource/rubik/latin-700.css";
+import "@fontsource/rubik/latin-800.css";
+import "@fontsource/rubik/latin-900.css";
 import "./style.css";
 import { World, autopilot, BASE, type Ev } from "./sim";
 import { Renderer, type View } from "./render";
@@ -22,17 +28,45 @@ const $ = (id: string) => document.getElementById(id)!;
 if (dev.inset) document.documentElement.style.setProperty("--dev-inset", dev.inset + "px");
 if (dev.carousel) $("carouselOverlay").classList.remove("hidden");
 
+// ------------------------------------------------------------------ UI style option (a, b or c)
+
+type Ui = "a" | "b" | "c";
+const UI_FONTS: Record<Ui, string> = { a: '400 {s}px "Racing Sans One", sans-serif', b: '700 {s}px "Chakra Petch", sans-serif', c: '400 {s}px "Lilita One", sans-serif' };
+const DEFAULT_UI: Ui = "a";
+function getUi(): Ui {
+  if (!DEV_TOOLS) return DEFAULT_UI;
+  const q = new URLSearchParams(location.search).get("ui");
+  let v: string | null = q;
+  try {
+    v = v ?? localStorage.getItem("jetlane.ui");
+  } catch { /* ignore */ }
+  return v === "a" || v === "b" || v === "c" ? v : DEFAULT_UI;
+}
+
 type State = "home" | "garage" | "help" | "play" | "paused" | "over";
 let state: State = "home";
 
 const fx = new Fx();
 const canvas = $("game") as HTMLCanvasElement;
 const R = new Renderer(canvas, fx);
+function setUi(u: Ui): void {
+  document.body.dataset.ui = u;
+  R.font = UI_FONTS[u];
+  try {
+    localStorage.setItem("jetlane.ui", u);
+  } catch { /* ignore */ }
+  document.querySelectorAll<HTMLButtonElement>("#styleSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.ui === u));
+}
+setUi(getUi());
+if (DEV_TOOLS) {
+  $("styleSwitch").classList.remove("hidden");
+  document.querySelectorAll<HTMLButtonElement>("#styleSwitch button").forEach((b) => b.addEventListener("click", () => setUi(b.dataset.ui as Ui)));
+}
 const cam = new PilotCam($("pilotCam"));
 cam.attach($("overFace"));
 const garage = new Garage($("garageCanvas") as HTMLCanvasElement, {
   name: $("vehName"), blurb: $("vehBlurb"), stats: $("vehStats"), perks: $("vehPerks"),
-  action: $("garageAction") as HTMLButtonElement, dots: $("garageDots"), coins: $("garageCoins"), lock: $("garageLock"),
+  action: $("garageAction") as HTMLButtonElement, play: $("garagePlay") as HTMLButtonElement, dots: $("garageDots"), coins: $("garageCoins"), lock: $("garageLock"),
 });
 
 let veh: Vehicle = vehicle("hero");
@@ -49,6 +83,7 @@ function makeWorld(demo: boolean): World {
   const w = new World(veh, seed);
   w.ceiling = R.L ? R.ceiling() : 26;
   w.god = demo || dev.god;
+  w.demo = demo;
   return w;
 }
 
@@ -68,6 +103,7 @@ const SCREENS: Record<State, string[]> = {
 function setState(s: State): void {
   state = s;
   for (const id of ["home", "garage", "help", "hud", "pause", "over"]) $(id).classList.toggle("hidden", !SCREENS[s].includes(id));
+  if (DEV_TOOLS) $("styleSwitch").classList.toggle("hidden", s !== "home" && s !== "garage" && s !== "over");
   if (s !== "play") jetSound(0);
   if (s !== "play" && s !== "paused") engine(0, false);
 }
@@ -79,10 +115,28 @@ function nextUnlock(): Vehicle | undefined {
 
 function renderHome(): void {
   $("homeBestNum").textContent = String(save.best);
+  $("homeBestNum").parentElement!.classList.toggle("hidden", save.best <= 0);
   $("homeCoins").textContent = String(save.coins);
   const nu = nextUnlock();
   $("garageBadge").classList.toggle("hidden", !(nu && save.coins >= nu.price));
   $("muteBtn").classList.toggle("off", isMuted());
+}
+
+/** PLAY: the first time ever, the how-to comes first ("Let's go!" then starts the run). */
+let helpThenPlay = false;
+function play(): void {
+  unlockAudio();
+  if (saveReady() && !save.settings.seenHelp) {
+    openHelp(true);
+    return;
+  }
+  void startRun();
+}
+
+function openHelp(thenPlay: boolean): void {
+  helpThenPlay = thenPlay;
+  $("helpClose").querySelector("span")!.textContent = thenPlay ? "Let's go!" : "Got it!";
+  setState("help");
 }
 
 let starting = false;
@@ -114,6 +168,10 @@ async function startRun(): Promise<void> {
   cam.mood("calm");
   cam.worried(false);
   $("coach").classList.toggle("hidden", save.settings.coached);
+  hideTrick(true);
+  tip("");
+  tutorial = save.stats.cleanRolls < 3;
+  tutAirHint = false;
 }
 
 function goHome(): void {
@@ -131,6 +189,8 @@ function openGarage(): void {
 }
 
 function gameOver(): void {
+  tip("");
+  hideTrick(true);
   const dist = Math.floor(world.dist);
   const prevBest = save.best;
   const isBest = dist > prevBest;
@@ -150,25 +210,21 @@ function gameOver(): void {
 
   $("overDist").textContent = String(dist);
   const bestEl = $("overBest");
-  bestEl.textContent = isBest ? "NEW BEST!" : `Best ${save.best} m`;
+  bestEl.innerHTML = isBest ? "NEW BEST!" : `BEST <b>${save.best}</b> m`;
   bestEl.classList.toggle("new", isBest);
   $("overCoins").textContent = "+" + world.coins;
   $("overCombo").textContent = `Best combo ×${world.bestCombo || 1}`;
   $("overTitle").textContent = isBest && prevBest > 0 ? "NEW RECORD!" : "CRASHED!";
   const face = $("overFace");
   cam.mood(isBest ? "party" : "sad", face);
-  // progress toward the next vehicle
+  // the next vehicle: one quiet line (the distance is what this card is about)
   const nu = nuBefore;
   const box = $("nextUnlock");
   box.classList.toggle("hidden", !nu);
   if (nu) {
     const ready = save.coins >= nu.price;
     box.classList.toggle("ready", ready);
-    $("nuName").textContent = ready ? `${nu.name} is ready to unlock!` : `Next: ${nu.name}`;
-    $("nuCount").innerHTML = `${Math.min(save.coins, nu.price)} / ${nu.price}`;
-    const fill = $("nuFill");
-    fill.style.transform = `scaleX(${Math.min(1, (save.coins - world.coins) / nu.price).toFixed(3)})`;
-    requestAnimationFrame(() => requestAnimationFrame(() => { fill.style.transform = `scaleX(${Math.min(1, save.coins / nu.price).toFixed(3)})`; }));
+    box.innerHTML = ready ? `You can unlock the <b>${nu.name}</b> in the Garage!` : `<b>${nu.price - save.coins}</b> more coins to unlock the <b>${nu.name}</b>`;
   }
   $("overStatus").classList.add("hidden");
   if (isBest && prevBest > 0) sfx.best();
@@ -236,7 +292,8 @@ window.addEventListener("keydown", (e) => {
   unlockAudio();
   if (e.repeat) return;
   if (state === "play") press();
-  else if (state === "home" || state === "over") void startRun();
+  else if (state === "home") play();
+  else if (state === "over") void startRun();
 });
 window.addEventListener("keyup", (e) => {
   if (e.code === "Space" || e.code === "ArrowUp") hold = false;
@@ -266,7 +323,7 @@ const onTap = (id: string, fn: () => void) =>
     sfx.click();
     fn();
   });
-onTap("playBtn", () => void startRun());
+onTap("playBtn", play);
 onTap("retryBtn", () => void startRun());
 onTap("overHomeBtn", goHome);
 onTap("garageBtn", openGarage);
@@ -274,6 +331,10 @@ onTap("overGarageBtn", openGarage);
 onTap("garageBack", goHome);
 onTap("garagePrev", () => garage.go(-1));
 onTap("garageNext", () => garage.go(1));
+onTap("garagePlay", () => {
+  if (!save.unlocked.includes(garage.current.id) || save.selected !== garage.current.id) return;
+  play();
+});
 onTap("garageAction", () => {
   const r = garage.act();
   if (!r) return;
@@ -287,8 +348,15 @@ onTap("garageAction", () => {
 });
 onTap("boardBtn", () => void openLeaderboard("boardBtn", "homeStatus"));
 onTap("overBoardBtn", () => void openLeaderboard("overBoardBtn", "overStatus"));
-onTap("helpBtn", () => setState("help"));
-onTap("helpClose", () => setState("home"));
+onTap("helpBtn", () => openHelp(false));
+onTap("helpClose", () => {
+  if (!save.settings.seenHelp) {
+    save.settings.seenHelp = true;
+    void persist();
+  }
+  if (helpThenPlay) void startRun();
+  else setState("home");
+});
 onTap("muteBtn", () => {
   setMuted(!isMuted());
   save.settings.muted = isMuted();
@@ -324,7 +392,52 @@ window.addEventListener("pagehide", () => void persist());
 // ------------------------------------------------------------------ events -> fx, sound, pilot cam
 
 let coinChain = 0, lastCoinT = -9;
-let rollHintShown = false;
+
+// ---- barrel-roll chip and tutorial ----
+// Until the player has banked 3 clean rolls (ever), banners walk them through it:
+// launch -> "double-tap", roll -> "land flat", steep -> "tap the jets", then BANKED or a tip.
+let tutorial = false;
+let tutAirHint = false;
+let tipTimer = 0;
+function tip(text: string, sub = "", ms = 2200): void {
+  const el = $("tip");
+  clearTimeout(tipTimer);
+  if (!text) {
+    el.classList.add("hidden");
+    return;
+  }
+  el.innerHTML = text + (sub ? `<small>${sub}</small>` : "");
+  el.classList.remove("hidden");
+  restartAnim(el, "tip");
+  tipTimer = window.setTimeout(() => el.classList.add("hidden"), ms);
+}
+
+let trickTimer = 0;
+const ROLL_NAMES = ["", "BARREL ROLL", "DOUBLE ROLL", "TRIPLE ROLL", "QUAD ROLL"];
+function showTrick(rolls: number, mult: number, bonus: number): void {
+  const el = $("trick");
+  clearTimeout(trickTimer);
+  el.classList.remove("hidden", "banked", "lost");
+  $("trickName").textContent = ROLL_NAMES[Math.min(4, rolls)] || `${rolls}× ROLL`;
+  $("trickBonus").textContent = "+" + bonus;
+  $("trickMult").textContent = "×" + mult;
+  $("trickLand").classList.remove("steep");
+  $("trickLand").textContent = "LAND FLAT TO BANK IT";
+  restartAnim(el, "show");
+}
+function endTrick(how: "banked" | "lost"): void {
+  const el = $("trick");
+  if (el.classList.contains("hidden")) return;
+  $("trickLand").classList.remove("steep");
+  $("trickLand").textContent = how === "banked" ? "BANKED!" : "LOST";
+  el.classList.add(how);
+  clearTimeout(trickTimer);
+  trickTimer = window.setTimeout(() => hideTrick(true), 950);
+}
+function hideTrick(now: boolean): void {
+  clearTimeout(trickTimer);
+  if (now) $("trick").classList.add("hidden");
+}
 
 function handle(ev: Ev): void {
   const v = world.veh;
@@ -362,19 +475,25 @@ function handle(ev: Ev): void {
       if (apOn) setTimeout(() => { world.tap(); world.tap(); }, 140);
       fx.burst(world.x - v.len * 0.4, 1.2, "dust", 8, 4, "#e1e5ec", 0.4, 0.5);
       sfx.near();
-      if (!rollHintShown && save.stats.rolls < 3) {
-        rollHintShown = true;
-        fx.text(2, world.alt + v.height + 3.2, "DOUBLE-TAP TO ROLL!", "#ffffff", true);
-      }
+      if (tutorial && world.rollsThisAir === 0) tip("DOUBLE-TAP NOW!", "to do a barrel roll", 1600);
       break;
     case "roll":
       runRolls++;
       sfx.roll();
+      showTrick(ev.rolls, ev.mult, ev.bonus);
+      if (tutorial) tip(ev.rolls > 1 ? "COMBO!" : "NOW LAND FLAT", "Land level to bank the coins. Coming down steep? Tap the jets.", 2600);
+      break;
+    case "rollLost":
+      endTrick("lost");
       break;
     case "style": {
-      const names = ["", "BARREL ROLL!", "DOUBLE ROLL!", "TRIPLE ROLL!", "QUAD ROLL!"];
-      fx.text(1, world.alt + v.height + 2.6, names[Math.min(4, ev.rolls)] || `${ev.rolls}× ROLL!`, "#ffe066", true);
-      fx.text(1, world.alt + v.height + 1.2, `+${ev.bonus}  ×${ev.mult}`, "#ffffff");
+      endTrick("banked");
+      fx.text(1, world.alt + v.height + 2.4, `+${ev.bonus}`, "#ffe066", true);
+      save.stats.cleanRolls++;
+      if (tutorial) {
+        tip("BANKED!", save.stats.cleanRolls >= 3 ? "You've got it. Chain rolls for a bigger multiplier." : `Coins ×${ev.mult} from now on, until a bad landing`, 2200);
+        if (save.stats.cleanRolls >= 3) tutorial = false;
+      }
       fx.burst(world.x, 0.4, "glint", 16, 7, "#ffe066", 0.3, 0.6);
       fx.add({ kind: "ring", x: world.x, y: world.alt + v.height / 2, size: 0.6, grow: 10, max: 0.45, col: "#ffe066" });
       fx.kick(0.15);
@@ -384,7 +503,9 @@ function handle(ev: Ev): void {
       break;
     }
     case "sloppy":
+      endTrick("lost");
       fx.text(1, world.alt + v.height + 2, "SLOPPY LANDING", "#ffb3b3", true);
+      if (tutorial) tip("TOO STEEP!", "Tap the jets just before you touch down to land flat", 2600);
       fx.burst(world.x + v.len * 0.3, 0.2, "spark", 16, 9, "#ffd23f", 0.12, 0.4, 12);
       fx.burst(world.x, 0.1, "dust", 12, 6, "#e1e5ec", 0.35, 0.6);
       fx.kick(0.4);
@@ -459,7 +580,7 @@ function updateHud(force = false): void {
       sfx.best();
       cam.mood("bounce");
     }
-    bl.textContent = beat ? "NEW BEST!" : `BEST ${save.best} m`;
+    bl.innerHTML = beat ? "NEW BEST!" : save.best > 0 ? `BEST <b>${save.best}</b> m` : "FIRST RUN";
     bl.classList.toggle("beat", beat);
   }
   if (world.coins !== lastCoins || force) {
@@ -468,6 +589,19 @@ function updateHud(force = false): void {
     $("coinNum").textContent = String(world.coins);
   }
   if (force) $("shieldChip").classList.toggle("hidden", world.shields <= 0);
+  // a roll in the air: is the landing going to be flat enough to bank it?
+  if (world.rollsThisAir > 0 && !world.crashed) {
+    const steep = world.vy < 0 && world.descent > BASE.cleanLand * 0.9;
+    const el = $("trickLand");
+    if (el.classList.contains("steep") !== steep) {
+      el.classList.toggle("steep", steep);
+      el.textContent = steep ? "TOO STEEP! TAP JETS" : "LAND FLAT TO BANK IT";
+    }
+  }
+  if (tutorial && !tutAirHint && !world.onGround && world.alt > 5 && world.rollsThisAir === 0 && !world.crashed) {
+    tutAirHint = true;
+    tip("DOUBLE-TAP IN THE AIR", "to barrel roll for bonus coins", 2000);
+  }
   ($("jetFill") as HTMLElement).style.transform = `scaleX(${world.fuel.toFixed(3)})`;
   const low = world.fuel < 0.22 && !world.crashed;
   if (low !== wasLow || force) {
@@ -475,6 +609,33 @@ function updateHud(force = false): void {
     $("jetMeter").classList.toggle("low", low);
     cam.worried(low);
   }
+}
+
+// ------------------------------------------------------------------ attract mode (home screen)
+
+/**
+ * The home-screen car flies by itself: it cruises through the open sky between the title and the
+ * buttons, swoops up and down, barrel-rolls every few seconds, and only now and then touches down.
+ */
+let nextRoll = 2.5;
+function attract(w: World): boolean {
+  const t = w.time;
+  w.fuel = 1;
+  if (nextRoll - t > 6) nextRoll = t + 2; // a fresh demo world restarts its clock
+  const L = R.L;
+  // the open band of sky on the home screen, in metres above the road
+  const lo = Math.max(3, (L.roadY - L.H * 0.6) / L.ppm);
+  const hi = Math.max(lo + 3, Math.min(w.ceiling - w.veh.height - 1, (L.roadY - L.H * 0.36) / L.ppm));
+  const mid = (lo + hi) / 2, amp = (hi - lo) / 2;
+  let target = mid + amp * Math.sin(t * 0.55) * 0.9 + Math.sin(t * 1.3) * amp * 0.15;
+  const cycle = t % 22;
+  if (cycle > 17 && cycle < 19.2) target = 0; // a quick touch-and-go on the road now and then
+  if (!w.onGround && !w.rolling && w.alt > lo * 0.6 && t > nextRoll) {
+    w.tap();
+    w.tap();
+    nextRoll = t + 2.6 + Math.random() * 2.2;
+  }
+  return w.alt + w.vy * 0.32 < target;
 }
 
 // ------------------------------------------------------------------ loop
@@ -492,7 +653,8 @@ function frame(now: number): void {
 
   const live = state === "play" || state === "home" || state === "over" || state === "help";
   if (live) {
-    world.hold = state === "home" || state === "help" || (apOn && state === "play") ? autopilot(world) : state === "play" && hold;
+    if (world.demo) world.hold = attract(world);
+    else world.hold = apOn && state === "play" ? autopilot(world) : state === "play" && hold;
     acc += dt;
     while (acc >= STEP) {
       world.step(STEP);
@@ -546,7 +708,7 @@ async function boot(): Promise<void> {
   debugTag();
   goHome();
   requestAnimationFrame(frame);
-  const fonts = ['600 16px "Fredoka"', '700 16px "Fredoka"', '800 15px "Nunito"'].map((f) => document.fonts.load(f).catch(() => []));
+  const fonts = ['400 16px "Racing Sans One"', '900 16px "Titillium Web"', '700 16px "Chakra Petch"', '400 16px "Lilita One"', '800 16px "Rubik"'].map((f) => document.fonts.load(f).catch(() => []));
   await snap.initSnap();
   saveLoad = (async () => {
     try {

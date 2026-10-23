@@ -1,16 +1,17 @@
 // garage.ts — the garage screen: browse the five vehicles (swipe or arrows), see their handling,
 // buy with coins, pick one. The preview canvas shows the vehicle hovering on its jets.
 import { VEHICLES, type Vehicle } from "./vehicles";
-import { vehicleArt } from "./render/art";
+import { vehicleArt, drawFlame } from "./render/art";
 import { save } from "./save";
 
+/** Three ratings, 1–5 pips each. Speed = cruise speed; Jet = how long you can stay up (tank,
+ *  plus a little for recharge); Lift = how hard the jets push against how fast it falls. */
 const STATS: { key: string; label: string; val: (v: Vehicle) => number }[] = [
-  { key: "speed", label: "Speed", val: (v) => (v.speed - 0.8) / 0.3 },
-  { key: "jet", label: "Jet power", val: (v) => (v.thrust - 0.75) / 0.45 },
-  { key: "tank", label: "Tank", val: (v) => v.tank / 1.6 },
-  { key: "recharge", label: "Recharge", val: (v) => v.recharge / 2.2 },
-  { key: "float", label: "Float", val: (v) => (1 / v.gravity - 0.7) / 0.8 },
+  { key: "speed", label: "Speed", val: (v) => (v.speed - 0.86) / 0.2 },
+  { key: "jet", label: "Jet", val: (v) => (v.tank + 0.25 * (v.recharge - 1) - 0.6) / 0.8 },
+  { key: "lift", label: "Lift", val: (v) => (v.thrust / v.gravity - 0.7) / 0.5 },
 ];
+const pips = (x: number) => Math.max(1, Math.min(5, Math.round(x * 5)));
 
 // Locked vehicles show as a dark silhouette (canvas filters aren't available on iOS).
 const sil = new WeakMap<CanvasImageSource, HTMLCanvasElement>();
@@ -38,10 +39,10 @@ export class Garage {
 
   constructor(private cv: HTMLCanvasElement, private ui: {
     name: HTMLElement; blurb: HTMLElement; stats: HTMLElement; perks: HTMLElement;
-    action: HTMLButtonElement; dots: HTMLElement; coins: HTMLElement; lock: HTMLElement;
+    action: HTMLButtonElement; play: HTMLButtonElement; dots: HTMLElement; coins: HTMLElement; lock: HTMLElement;
   }) {
     this.c = cv.getContext("2d")!;
-    ui.stats.innerHTML = STATS.map((s) => `<div class="stat"><span>${s.label}</span><div class="stat-bar"><i data-k="${s.key}"></i></div></div>`).join("");
+    ui.stats.innerHTML = STATS.map((s) => `<div class="stat"><span>${s.label}</span><div class="stat-bar" data-k="${s.key}">${"<i></i>".repeat(5)}</div></div>`).join("");
     ui.dots.innerHTML = VEHICLES.map((_, i) => `<i data-i="${i}"></i>`).join("");
     // swipe
     let x0 = 0, down = false;
@@ -77,14 +78,12 @@ export class Garage {
     this.ui.name.textContent = v.name;
     this.ui.blurb.textContent = v.blurb;
     for (const s of STATS) {
-      const el = this.ui.stats.querySelector(`[data-k="${s.key}"]`) as HTMLElement;
-      el.style.transform = `scaleX(${Math.max(0.08, Math.min(1, s.val(v))).toFixed(3)})`;
+      const n = pips(s.val(v));
+      this.ui.stats.querySelectorAll(`[data-k="${s.key}"] i`).forEach((el, i) => el.classList.toggle("on", i < n));
     }
     const perks: string[] = [];
     if (v.coinMult > 1) perks.push(`Coins ×${v.coinMult}`);
     if (v.shields > 0) perks.push(`Survives ${v.shields} hit`);
-    if (v.recharge > 1.5) perks.push("Fast recharge");
-    if (v.gravity < 0.8) perks.push("Slow fall");
     this.ui.perks.innerHTML = perks.map((p) => `<span class="perk">${p}</span>`).join("");
     this.ui.dots.querySelectorAll("i").forEach((d, i) => {
       d.classList.toggle("on", i === this.idx);
@@ -94,20 +93,22 @@ export class Garage {
     this.ui.lock.classList.toggle("hidden", owned);
     const a = this.ui.action;
     a.disabled = false;
-    a.className = "btn";
+    a.className = "btn secondary";
     if (sel) {
-      a.textContent = "Selected ✓";
-      a.classList.add("alt");
+      a.innerHTML = "<span>Selected ✓</span>";
       a.disabled = true;
     } else if (owned) {
-      a.textContent = "Drive this one";
+      a.innerHTML = "<span>Select</span>";
     } else if (save.coins >= v.price) {
-      a.innerHTML = `Unlock · <i class="coin-ico"></i> ${v.price}`;
-      a.classList.add("sun");
+      a.innerHTML = `<i class="coin-ico"></i><span>Unlock ${v.price}</span>`;
+      a.className = "btn primary";
     } else {
-      a.innerHTML = `<i class="coin-ico"></i> ${save.coins} / ${v.price}`;
+      a.innerHTML = `<i class="coin-ico"></i><span>${save.coins} / ${v.price}</span>`;
       a.disabled = true;
     }
+    // PLAY only when the vehicle on show is the one you'll drive
+    this.ui.play.disabled = !sel;
+    this.ui.play.classList.toggle("hidden", !owned && save.coins >= v.price);
   }
 
   /** Buy or select the current vehicle. Returns what happened. */
@@ -160,7 +161,7 @@ export class Garage {
     c.beginPath();
     c.ellipse(cx, floor + 6, W * 0.38, 12, 0, 0, Math.PI * 2);
     c.fill();
-    const hover = 10 + Math.sin(this.t * 2.4) * 5 + this.flick * 20;
+    const hover = ppm * 1.0 + Math.sin(this.t * 2.4) * 5 + this.flick * 20;
     const art = vehicleArt(v, ppm * dpr);
     const x0 = cx - (v.len / 2) * ppm;
     const yb = floor - hover;
@@ -168,23 +169,8 @@ export class Garage {
     // flames from the nozzles
     if (owned) {
       for (const n of art.nozzles) {
-        const nx = x0 + n.x * ppm, ny = yb - n.y * ppm;
-        const L = (0.9 + Math.random() * 0.2 + this.flick) * ppm;
-        c.save();
-        c.translate(nx, ny);
-        c.rotate(Math.PI - 0.55);
-        c.globalCompositeOperation = "lighter";
-        const fg = c.createLinearGradient(0, 0, L, 0);
-        fg.addColorStop(0, "rgba(255,255,255,1)");
-        fg.addColorStop(0.3, "rgba(255,230,140,0.9)");
-        fg.addColorStop(1, "rgba(255,90,20,0)");
-        c.fillStyle = fg;
-        c.beginPath();
-        c.moveTo(0, -0.18 * ppm);
-        c.quadraticCurveTo(L * 0.22, -0.26 * ppm, L, 0);
-        c.quadraticCurveTo(L * 0.22, 0.26 * ppm, 0, 0.18 * ppm);
-        c.fill();
-        c.restore();
+        const L = (0.85 + Math.random() * 0.15 + this.flick) * ppm * Math.min(1.1, 0.5 + n.s);
+        drawFlame(c, x0 + n.x * ppm, yb - n.y * ppm, n.a, L, 0.17 * ppm * Math.min(1.2, n.s / 0.5));
       }
     }
     c.drawImage(owned ? art.side : silhouette(art.side), x0 + art.ox * ppm, yb - (art.oy + art.ch) * ppm, art.cw * ppm, art.ch * ppm);

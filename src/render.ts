@@ -3,7 +3,7 @@
 import { World, type Ent } from "./sim";
 import { Scene, ROAD, type Layout } from "./render/scene";
 import { Fx } from "./render/fx";
-import { vehicleArt, trafficArt, balloonArt, TRAFFIC_COLS, clearArtCaches, type VehArt } from "./render/art";
+import { vehicleArt, trafficArt, balloonArt, TRAFFIC_COLS, clearArtCaches, drawFlame, type VehArt } from "./render/art";
 import type { Vehicle } from "./vehicles";
 import { dev } from "./config";
 
@@ -22,6 +22,11 @@ export interface View {
 export class Renderer {
   L!: Layout;
   scene = new Scene();
+  /** canvas text font for the current UI style option; "{s}" is replaced by the size in px */
+  font = '700 {s}px sans-serif';
+  private f(size: number): string {
+    return this.font.replace("{s}", String(size));
+  }
   private c: CanvasRenderingContext2D;
 
   constructor(private cv: HTMLCanvasElement, readonly fx: Fx) {
@@ -156,15 +161,18 @@ export class Renderer {
 
     // jet smoke & embers from the nozzles (world space; pitch only, close enough)
     if (w.thrusting && !w.crashed) {
-      const n0 = art.nozzles[0];
-      const lx = w.x - len / 2 + n0.x, ly = w.alt + n0.y;
       const cx = w.x, cy = w.alt + h / 2;
       const cr = Math.cos(rot), sr = Math.sin(rot);
-      const nx = cx + (lx - cx) * cr - (ly - cy) * sr, ny = cy + (lx - cx) * sr + (ly - cy) * cr;
-      const rate = 60 * dt;
-      for (let i = 0; i < rate; i++) {
-        this.fx.add({ kind: "smoke", x: nx - 0.6, y: ny - 0.5, vx: -4 - Math.random() * 3, vy: -3 - Math.random() * 3, size: 0.25, grow: 1.4, max: 0.7 + Math.random() * 0.4, col: "#ffffff" });
-        if (Math.random() < 0.5) this.fx.add({ kind: "ember", x: nx - 0.3, y: ny - 0.3, vx: -5 - Math.random() * 4, vy: -4 - Math.random() * 4, size: 0.09, max: 0.3, col: "#ffcf4a", g: 6 });
+      const rate = (60 * dt) / art.nozzles.length;
+      for (const n0 of art.nozzles) {
+        const lx = w.x - len / 2 + n0.x, ly = w.alt + n0.y;
+        const nx = cx + (lx - cx) * cr - (ly - cy) * sr, ny = cy + (lx - cx) * sr + (ly - cy) * cr;
+        const dx = Math.cos(n0.a + rot), dy = Math.sin(n0.a + rot); // jet direction in the world
+        for (let i = 0; i < rate || (i === 0 && Math.random() < rate); i++) {
+          const sp = 5 + Math.random() * 3;
+          this.fx.add({ kind: "smoke", x: nx + dx * 0.9, y: Math.max(0.2, ny + dy * 0.9), vx: dx * sp - 1.5, vy: dy * sp, size: 0.22, grow: 1.4, max: 0.6 + Math.random() * 0.4, col: "#ffffff" });
+          if (Math.random() < 0.5) this.fx.add({ kind: "ember", x: nx + dx * 0.5, y: ny + dy * 0.5, vx: dx * (6 + Math.random() * 4), vy: dy * (6 + Math.random() * 4), size: 0.08, max: 0.28, col: "#ffcf4a", g: 6 });
+        }
       }
     }
   }
@@ -190,41 +198,15 @@ export class Renderer {
   private drawFlames(art: VehArt, v: Vehicle, view: View, jet: boolean): void {
     const lvl = view.jetLevel;
     if (lvl < 0.03) return;
-    const { c } = this;
     const ppm = this.L.ppm;
     const len = v.len, h = v.height;
     for (let i = 0; i < art.nozzles.length; i++) {
       const n = art.nozzles[i];
       const flick = 0.85 + Math.sin(view.time * 53 + i * 2) * 0.1 + Math.random() * 0.15;
-      const L = (1.1 + (jet ? 0.5 : 0)) * lvl * flick * ppm * (i ? 0.75 : 1);
-      const W = 0.24 * ppm * (i ? 0.8 : 1) * (0.7 + lvl * 0.3);
-      c.save();
-      c.translate((n.x - len / 2) * ppm, -(n.y - h / 2) * ppm);
-      c.rotate(Math.PI - 0.55);
-      c.globalCompositeOperation = "lighter";
-      // outer glow
-      const og = c.createLinearGradient(0, 0, L * 1.3, 0);
-      og.addColorStop(0, "rgba(255,140,40,0.55)");
-      og.addColorStop(1, "rgba(255,80,20,0)");
-      c.fillStyle = og;
-      c.beginPath();
-      c.moveTo(0, -W * 1.6);
-      c.quadraticCurveTo(L * 0.25, -W * 2.1, L * 1.3, 0);
-      c.quadraticCurveTo(L * 0.25, W * 2.1, 0, W * 1.6);
-      c.fill();
-      // core
-      const g = c.createLinearGradient(0, 0, L, 0);
-      g.addColorStop(0, "rgba(255,255,255,1)");
-      g.addColorStop(0.25, "rgba(255,240,150,0.95)");
-      g.addColorStop(0.6, "rgba(255,150,40,0.8)");
-      g.addColorStop(1, "rgba(255,70,20,0)");
-      c.fillStyle = g;
-      c.beginPath();
-      c.moveTo(0, -W);
-      c.quadraticCurveTo(L * 0.22, -W * 1.35, L, 0);
-      c.quadraticCurveTo(L * 0.22, W * 1.35, 0, W);
-      c.fill();
-      c.restore();
+      const k = n.s / 0.5; // nozzle size relative to a standard pod
+      const L = (1.0 + (jet ? 0.45 : 0)) * lvl * flick * ppm * Math.min(1.2, 0.55 + k * 0.45);
+      const W = 0.22 * ppm * (0.7 + lvl * 0.3) * Math.min(1.2, k);
+      drawFlame(this.c, (n.x - len / 2) * ppm, -(n.y - h / 2) * ppm, n.a, L, W);
     }
   }
 
@@ -253,7 +235,7 @@ export class Renderer {
       c.roundRect(x - 1.1 * ppm + 2.5, yb - 2.5 * ppm + 2.5, 2.2 * ppm - 5, 1.0 * ppm - 5, 3);
       c.stroke();
       c.fillStyle = "#fff";
-      c.font = `700 ${Math.round(ppm * 0.62)}px Fredoka, system-ui, sans-serif`;
+      c.font = this.f(Math.round(ppm * 0.62));
       c.fillText(`${m} m`, x, yb - 2.0 * ppm + 1);
     }
     if (view.best > 0) {
@@ -274,7 +256,7 @@ export class Renderer {
         c.roundRect(x + 2, top + bh + 4 + wave * 0.5, bw, 0.8 * ppm, 4);
         c.fill();
         c.fillStyle = "#fff";
-        c.font = `700 ${Math.round(ppm * 0.6)}px Fredoka, system-ui, sans-serif`;
+        c.font = this.f(Math.round(ppm * 0.6));
         c.fillText("YOUR BEST", x + 2 + bw / 2, top + bh + 4 + wave * 0.5 + 0.4 * ppm);
       }
     }
@@ -721,7 +703,7 @@ export class Renderer {
       const x = (t.x + (t.abs ? 0 : carX) - camM) * L.ppm, y = L.roadY - t.y * L.ppm;
       const pop = k < 0.15 ? 0.6 + (k / 0.15) * 0.5 : 1.1 - Math.min(0.1, (k - 0.15) * 0.3);
       c.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
-      c.font = `700 ${Math.round((t.big ? 30 : 20) * pop)}px Fredoka, system-ui, sans-serif`;
+      c.font = this.f(Math.round((t.big ? 30 : 20) * pop));
       const tw = c.measureText(t.text).width;
       const tx = Math.max(tw / 2 + 10, Math.min(L.W - tw / 2 - 10, x));
       c.lineWidth = t.big ? 6 : 4;

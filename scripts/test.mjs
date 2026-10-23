@@ -59,16 +59,23 @@ for (const sel of [".logo .l1", ".logo .l2", "#playBtn", "#garageBtn", "#boardBt
 }
 await shot("01-home");
 
-// ---- how to play ----
-await page.locator("#helpBtn").click();
+// ---- the home-screen car flies (attract mode) ----
+let airborne = 0;
+for (let i = 0; i < 20; i++) {
+  if (await page.evaluate(() => !window.__jl.world.onGround)) airborne++;
+  await wait(150);
+}
+ok(airborne >= 14, `the home-screen car is in the air most of the time (${airborne}/20)`);
+
+// ---- first PLAY shows how to play, then "Let's go!" starts the run ----
+await page.locator("#playBtn").click({ force: true });
 await wait(400);
-ok(await page.locator("#help").isVisible(), "how-to-play opens");
+ok(await page.locator("#help").isVisible(), "the first PLAY opens how-to-play");
+ok((await page.locator("#helpClose").textContent()).includes("Let's go"), "its button says Let's go!");
 await shot("02-how-to-play");
 await page.locator("#helpClose").click();
-
-// ---- the jet ----
-await page.locator("#playBtn").click({ force: true });
 await page.waitForFunction(() => window.__jl.state === "play");
+ok(await page.evaluate(() => window.__jl.save.settings.seenHelp), "how-to-play is remembered");
 ok(await page.locator("#coach").isVisible(), "first run shows the HOLD coach");
 await page.evaluate(() => { window.__jl.world.god = true; }); // jet checks shouldn't die on a cone
 await wait(300);
@@ -85,6 +92,13 @@ ok(s.onGround, "releasing falls back to the road");
 await page.evaluate(() => { window.__jl.world.fuel = 0.4; });
 await wait(600);
 ok((await W()).fuel > 0.5, "the JET meter recharges on the road");
+await page.evaluate(() => { window.__jl.press(); });
+await wait(250);
+await page.evaluate(() => { window.__jl.setHold(false); window.__jl.world.fuel = 0.3; });
+await wait(200);
+const glide = await W();
+ok(!glide.onGround && glide.fuel > 0.3 && glide.fuel < 0.36, `the JET meter refills slowly while gliding (${glide.fuel.toFixed(3)})`);
+await page.waitForFunction(() => window.__jl.world.onGround, null, { timeout: 5000 });
 
 // ---- ramp + barrel roll + clean landing ----
 await page.evaluate(() => {
@@ -98,10 +112,13 @@ await wait(250);
 await shot("04-barrel-roll");
 s = await W();
 ok(s.roll > 0, "double-tap in the air starts a barrel roll");
+ok(await page.locator("#trick").isVisible(), "the roll chip shows the pending bonus");
+ok((await page.locator("#trickBonus").textContent()) === "+6", "pending bonus +6 (3 × 1 roll × ×2)");
 await page.waitForFunction(() => window.__jl.world.onGround, null, { timeout: 5000 });
 s = await W();
 ok(s.mult === 2 && s.coins >= 6, `clean landing after a roll: ×${s.mult}, ${s.coins} coins`);
 ok(await page.locator("#multChip").isVisible(), "multiplier shows in the HUD");
+ok(await page.locator("#trick.banked").count() === 1, "the roll chip banks");
 
 // ---- low jet: the pilot cam worries ----
 await page.evaluate(() => { window.__jl.world.fuel = 0.1; });
@@ -127,7 +144,7 @@ await page.evaluate(() => { const w = window.__jl.world; w.god = false; w.crash(
 await page.waitForFunction(() => window.__jl.state === "over", null, { timeout: 5000 });
 await wait(900);
 const sv = await page.evaluate(() => window.__jl.save);
-ok(sv.best > 0 && sv.stats.runs === 1 && sv.coins >= 6, `game over saves best ${sv.best} m, coins ${sv.coins}, runs ${sv.stats.runs}`);
+ok(sv.best > 0 && sv.stats.runs === 1 && sv.coins >= 6 && sv.stats.cleanRolls === 1, `game over saves best ${sv.best} m, coins ${sv.coins}, runs ${sv.stats.runs}`);
 ok((await page.locator("#overDist").textContent()) === String(sv.best), "the card shows the distance");
 ok(await page.locator("#nextUnlock").isVisible(), "the card shows progress to the next vehicle");
 const local = await page.evaluate(() => JSON.parse(localStorage.getItem("jetlane.save") || "null"));
@@ -150,12 +167,14 @@ ok(g.unlocked.includes("scooter") && g.selected === "scooter" && g.coins === 50,
 await page.locator("#garageNext").click();
 await wait(300);
 ok(await page.locator("#garageAction").isDisabled(), "can't buy what you can't afford");
+ok(await page.locator("#garagePlay").isDisabled(), "PLAY is off for a vehicle that isn't selected");
+await page.locator("#garagePrev").click();
+await wait(200);
+ok(!(await page.locator("#garagePlay").isDisabled()), "PLAY is on for the selected vehicle");
 await shot("08-garage-locked");
-await page.locator("#garageBack").click();
-await wait(300);
-await page.locator("#playBtn").click({ force: true });
+await page.locator("#garagePlay").click();
 await wait(400);
-ok(await page.evaluate(() => window.__jl.world.veh.id) === "scooter", "the next run uses the selected vehicle");
+ok(await page.evaluate(() => window.__jl.state) === "play" && await page.evaluate(() => window.__jl.world.veh.id) === "scooter", "garage PLAY starts a run with the selected vehicle");
 
 // ---- a longer run on autopilot-free input: just survive 4 s holding and releasing ----
 for (let i = 0; i < 4; i++) {

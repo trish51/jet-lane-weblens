@@ -186,7 +186,7 @@ export class Scene {
       c.fillStyle = g;
       c.fillRect(0, 0, TW, h);
       for (let i = 0; i < TW / 3; i++) {
-        const x = r() * TW, y = 4 + r() * (h - 4);
+        const x = 6 + r() * (TW - 12), y = 4 + r() * (h - 4);
         c.strokeStyle = r() < 0.5 ? "rgba(40,110,40,0.55)" : "rgba(180,240,140,0.5)";
         c.lineWidth = 1.5;
         c.beginPath(); c.moveTo(x, y); c.lineTo(x + (r() - 0.5) * 4, y - 4 - r() * 5); c.stroke();
@@ -248,7 +248,9 @@ export class Scene {
   private tile(c: CanvasRenderingContext2D, t: Tile, camPx: number): void {
     let off = -((camPx * t.k) % t.w);
     if (off > 0) off -= t.w;
-    for (let x = off; x < this.L.W; x += t.w) c.drawImage(t.cv, x, t.y, t.w, t.h);
+    // snap to device pixels and overlap each copy by a pixel, so no hairline gap shows between tiles
+    const d = this.L.dpr;
+    for (let x = off; x < this.L.W; x += t.w) c.drawImage(t.cv, Math.floor(x * d) / d, t.y, t.w + 1 / d + 0.5, t.h);
   }
 
   /** Everything behind the road. camPx = camera x in CSS px (metres * ppm). */
@@ -331,12 +333,6 @@ export class Scene {
     c.fillRect(0, yFar, W, yNear - yFar);
 
     const camM = camPx / ppm;
-    // tar seams every 9 m
-    c.fillStyle = "rgba(30,32,38,0.22)";
-    for (let m = Math.floor(camM / 9) * 9; m < camM + W / ppm + 9; m += 9) {
-      const x = (m - camM) * ppm;
-      c.fillRect(x, yFar, 1.5, yNear - yFar);
-    }
     // edge lines + centre dashes
     c.fillStyle = "rgba(255,255,255,0.9)";
     c.fillRect(0, yFar + ppm * 0.14, W, Math.max(1.5, ppm * 0.08));
