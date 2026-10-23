@@ -92,6 +92,7 @@ export class Renderer {
       else if (e.kind === "drone") this.drawDrone(e, x, y, view.time);
       else if (e.kind === "fuel") this.drawFuel(e, x, y, view.time);
       else if (e.kind === "coin") this.drawCoin(e, x, y, view.time);
+      else if (e.kind === "shieldup") this.drawShieldPickup(e, x, y, view.time);
     }
 
     this.drawParticles(camM, true);
@@ -151,6 +152,7 @@ export class Renderer {
     }
     c.restore();
     c.globalAlpha = 1;
+    if (w.shields > 0 && !w.crashed) this.drawAura(x, yBottom - (h / 2) * ppm, v, w.shields, view.time);
 
     // jet smoke & embers from the nozzles (world space; pitch only, close enough)
     if (w.thrusting && !w.crashed) {
@@ -168,6 +170,86 @@ export class Renderer {
         }
       }
     }
+  }
+
+  /** The shield bubble: a see-through blue egg around the vehicle, a second ring when doubled. */
+  private drawAura(cx: number, cy: number, v: Vehicle, n: number, t: number): void {
+    const { c } = this;
+    const ppm = this.L.ppm;
+    const rx = (v.len / 2 + 0.7) * ppm, ry = (Math.max(v.height, 1.3) / 2 + 0.75) * ppm;
+    const pulse = 1 + Math.sin(t * 4) * 0.03;
+    c.save();
+    c.translate(cx, cy);
+    c.scale(pulse, pulse);
+    const g = c.createRadialGradient(0, 0, Math.min(rx, ry) * 0.4, 0, 0, rx);
+    g.addColorStop(0, "rgba(120,200,255,0)");
+    g.addColorStop(0.75, "rgba(120,200,255,0.10)");
+    g.addColorStop(1, "rgba(150,215,255,0.32)");
+    c.fillStyle = g;
+    c.beginPath();
+    c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    c.fill();
+    c.lineWidth = 2.5;
+    c.strokeStyle = "rgba(190,230,255,0.85)";
+    c.stroke();
+    if (n > 1) {
+      c.lineWidth = 2;
+      c.strokeStyle = "rgba(190,230,255,0.6)";
+      c.beginPath();
+      c.ellipse(0, 0, rx + 6, ry + 6, 0, 0, Math.PI * 2);
+      c.stroke();
+    }
+    // a glint sweeping round the rim
+    c.lineWidth = 4;
+    c.strokeStyle = "rgba(255,255,255,0.9)";
+    c.beginPath();
+    const a = (t * 2.2) % (Math.PI * 2);
+    c.ellipse(0, 0, rx, ry, 0, a, a + 0.6);
+    c.stroke();
+    c.restore();
+  }
+
+  private drawShieldPickup(e: Ent, x: number, y: number, t: number): void {
+    const { c, L } = this;
+    const ppm = L.ppm;
+    const r = (e.w / 2) * ppm;
+    const cx = x + r, cy = y - r;
+    const glow = c.createRadialGradient(cx, cy, 0, cx, cy, r * 2.4);
+    glow.addColorStop(0, "rgba(140,210,255,0.65)");
+    glow.addColorStop(1, "rgba(140,210,255,0)");
+    c.fillStyle = glow;
+    c.fillRect(cx - r * 2.4, cy - r * 2.4, r * 4.8, r * 4.8);
+    // bubble
+    c.fillStyle = "rgba(80,160,255,0.35)";
+    c.strokeStyle = "rgba(220,240,255,0.95)";
+    c.lineWidth = 2.5;
+    c.beginPath();
+    c.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
+    c.fill();
+    c.stroke();
+    // shield badge, gently rocking
+    c.save();
+    c.translate(cx, cy);
+    c.rotate(Math.sin(t * 2.5) * 0.15);
+    c.fillStyle = "#3a86ff";
+    c.strokeStyle = "#fff";
+    c.lineWidth = 2;
+    c.beginPath();
+    c.moveTo(0, -r * 0.75);
+    c.lineTo(r * 0.62, -r * 0.48);
+    c.quadraticCurveTo(r * 0.6, r * 0.35, 0, r * 0.78);
+    c.quadraticCurveTo(-r * 0.6, r * 0.35, -r * 0.62, -r * 0.48);
+    c.closePath();
+    c.fill();
+    c.stroke();
+    c.fillStyle = "rgba(255,255,255,0.9)";
+    c.fillRect(-r * 0.08, -r * 0.42, r * 0.16, r * 0.8);
+    c.fillRect(-r * 0.32, -r * 0.1, r * 0.64, r * 0.16);
+    c.restore();
+    c.fillStyle = "rgba(255,255,255,0.7)";
+    c.beginPath();
+    c.ellipse(cx - r * 0.45, cy - r * 0.55, r * 0.22, r * 0.12, -0.6, 0, Math.PI * 2);
+    c.fill();
   }
 
   private drawSideFace(art: VehArt, v: Vehicle, view: View, jet: boolean): void {
@@ -737,7 +819,7 @@ export class Renderer {
     const { c, L } = this;
     const reach = w.speed * 1.1 * L.ppm;
     for (const e of w.ents) {
-      if (e.kind === "fuel" || e.kind === "coin" || e.kind === "farcar" || e.kind === "ramp" || e.kind === "pothole") continue;
+      if (e.kind === "fuel" || e.kind === "coin" || e.kind === "shieldup" || e.kind === "farcar" || e.kind === "ramp" || e.kind === "pothole") continue;
       const x = sx(e.x);
       if (x <= L.W || x > L.W + reach) continue;
       const k = 1 - (x - L.W) / reach;

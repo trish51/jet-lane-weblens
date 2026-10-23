@@ -1,6 +1,6 @@
 // garage.ts — the garage screen: browse the five vehicles (swipe or arrows), see their handling,
 // buy with coins, pick one. The preview canvas shows the vehicle hovering on its jets.
-import { VEHICLES, type Vehicle } from "./vehicles";
+import { VEHICLES, perkLines, type Vehicle } from "./vehicles";
 import { vehicleArt, drawFlame } from "./render/art";
 import { save } from "./save";
 
@@ -84,9 +84,7 @@ export class Garage {
       const n = pips(s.val(v));
       this.ui.stats.querySelectorAll(`[data-k="${s.key}"] i`).forEach((el, i) => el.classList.toggle("on", i < n));
     }
-    const perks: string[] = [];
-    if (v.coinMult > 1) perks.push(`Coins ×${v.coinMult}`);
-    if (v.shields > 0) perks.push(`Survives ${v.shields} hit`);
+    const perks = perkLines(v);
     this.ui.perks.innerHTML = perks.map((p) => `<span class="perk">${p}</span>`).join("");
     this.ui.dots.querySelectorAll("i").forEach((d, i) => {
       d.classList.toggle("on", i === this.idx);

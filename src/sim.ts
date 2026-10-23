@@ -1,6 +1,6 @@
 // sim.ts — the game world in metres and seconds. No DOM, no canvas: render.ts draws it, main.ts
 // feeds it input, scripts/test.mjs can drive it headless.
-import type { Vehicle } from "./vehicles";
+import { maxShields, type Vehicle } from "./vehicles";
 import { spawnAhead } from "./spawn";
 
 /** Hero-car tuning. Vehicles scale these (vehicles.ts). */
@@ -29,7 +29,7 @@ export const BASE = {
 export type Kind =
   | "traffic" | "cone" | "pothole" | "works" // road
   | "bird" | "drone" | "balloon" // sky
-  | "fuel" | "coin" | "ramp" // pickups / launch
+  | "fuel" | "coin" | "shieldup" | "ramp" // pickups / launch
   | "farcar"; // far-lane traffic (scenery only)
 
 export interface Ent {
@@ -46,12 +46,13 @@ export interface Ent {
   bob: number;
   dead?: boolean;
   near?: boolean; // near-miss already counted
+  magnet?: boolean; // being pulled in by the coin magnet
 }
 
 export type Ev =
   | { t: "liftoff" } | { t: "land"; hard: boolean } | { t: "fuel"; x: number; y: number }
   | { t: "crash"; x: number; y: number; kind: Kind } | { t: "shield"; x: number; y: number }
-  | { t: "near"; x: number; y: number } | { t: "empty" } | { t: "coin"; x: number; y: number; n: number }
+  | { t: "near"; x: number; y: number; bonus: number } | { t: "shieldup"; x: number; y: number; n: number } | { t: "empty" } | { t: "coin"; x: number; y: number; n: number }
   | { t: "launch" } | { t: "roll"; rolls: number; mult: number; bonus: number } | { t: "rollLost" }
   | { t: "style"; rolls: number; mult: number; bonus: number } | { t: "sloppy"; rolls: number };
 
@@ -105,6 +106,7 @@ export class World {
   nextX = 34;
   skyX = 45;
   firstRamp = false;
+  lastShieldX = 0;
   roadFreeX = 0;
   lastFuelX = 0;
   startX = 0;
@@ -309,6 +311,23 @@ export class World {
 
   private moveEnts(dt: number): void {
     const behind = this.x - 40;
+    if (this.veh.perk === "magnet" && !this.crashed) {
+      // coins within reach drift in toward the cab
+      const cx = this.x, cy = this.alt + this.veh.height / 2;
+      for (const e of this.ents) {
+        if (e.kind !== "coin") continue;
+        const dx = cx - (e.x + e.w / 2), dy = cy - (e.y + e.h / 2);
+        const d = Math.hypot(dx, dy);
+        if (d > 6.5 || d < 0.01) continue;
+        const sp = (22 + this.speed) * dt;
+        const k = Math.min(1, sp / d);
+        e.x += dx * k;
+        e.baseY += dy * k;
+        e.y += dy * k;
+        e.bob = 0;
+        e.magnet = true;
+      }
+    }
     for (const e of this.ents) {
       e.x += e.vx * dt;
       e.phase += dt;
@@ -333,7 +352,7 @@ export class World {
         const w = e.w;
         return [b(w * 0.12, w * 0.88, e.h * 0.42, e.h * 0.92), b(w * 0.28, w * 0.72, e.h * 0.3, e.h * 0.99), b(w * 0.4, w * 0.6, 0, e.h * 0.14)];
       }
-      case "fuel": case "coin": return [b(-0.15, e.w + 0.15, -0.15, e.h + 0.15)]; // generous pickups
+      case "fuel": case "coin": case "shieldup": return [b(-0.15, e.w + 0.15, -0.15, e.h + 0.15)]; // generous pickups
       default: return [];
     }
   }
@@ -356,6 +375,16 @@ export class World {
           e.dead = true;
           this.fuel = Math.min(1, this.fuel + BASE.fuelPickup);
           this.events.push({ t: "fuel", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+        }
+        continue;
+      }
+      if (e.kind === "shieldup") {
+        if (hit) {
+          e.dead = true;
+          const full = this.shields >= maxShields(this.veh);
+          if (full) this.coins += 10; // already full: it pays out instead
+          else this.shields++;
+          this.events.push({ t: "shieldup", x: e.x + e.w / 2, y: e.y + e.h / 2, n: full ? -10 : this.shields });
         }
         continue;
       }
@@ -387,7 +416,11 @@ export class World {
         e.near = true;
         const m = 0.9;
         const close = boxes.some((h) => c.x1 > h.x0 - m && c.x0 < h.x1 + m && c.y1 > h.y0 - m && c.y0 < h.y1 + m);
-        if (close) this.events.push({ t: "near", x: e.x + e.w / 2, y: e.y + e.h / 2 });
+        if (close) {
+          const bonus = this.veh.perk === "closeCalls" ? 3 : 0;
+          this.coins += bonus;
+          this.events.push({ t: "near", x: e.x + e.w / 2, y: e.y + e.h / 2, bonus });
+        }
       }
     }
   }
@@ -420,7 +453,7 @@ function entAt(e: Ent, t: number): Ent {
 export function autopilot(w: World): boolean {
   const v = w.veh;
   const hz = 1.5, dt = 1 / 30;
-  const threats = w.ents.filter((e) => e.kind !== "fuel" && e.kind !== "coin" && e.kind !== "farcar" && e.kind !== "ramp" && e.x < w.x + w.speed * hz + 8 && e.x + e.w > w.x - v.len);
+  const threats = w.ents.filter((e) => e.kind !== "fuel" && e.kind !== "coin" && e.kind !== "shieldup" && e.kind !== "farcar" && e.kind !== "ramp" && e.x < w.x + w.speed * hz + 8 && e.x + e.w > w.x - v.len);
   const ramps = w.ents.filter((e) => e.kind === "ramp");
   const ground = (x: number) => {
     for (const r of ramps) if (x >= r.x && x < r.x + r.w) return ((x - r.x) / r.w) * r.h;

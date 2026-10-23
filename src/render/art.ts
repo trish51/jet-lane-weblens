@@ -125,7 +125,8 @@ function arch(c: CanvasRenderingContext2D, x: number, r: number, y: number): voi
 export const DOWN = Math.PI * 1.5 - 0.35; // 70° below horizontal, leaning back
 
 /** Thruster pod: metal can with a dark bell, nozzle pointing along `a` (y-up radians). */
-function thruster(c: CanvasRenderingContext2D, x: number, y: number, s: number, accent: string, a = DOWN): Nozzle {
+// (kept for sprite art that wants a visible pod)
+export function thruster(c: CanvasRenderingContext2D, x: number, y: number, s: number, accent: string, a = DOWN): Nozzle {
   const th = a - Math.PI; // the pod's bell faces -x before rotating
   c.save();
   c.translate(x, y);
@@ -349,7 +350,7 @@ const SIDES: Record<VehicleId, SideSpec> = {
     len: 5.0, height: 2.3,
     wheels: [{ x: 0.95, y: 0.36, r: 0.36 }, { x: 4.0, y: 0.36, r: 0.36 }],
     draw(c, v) {
-      const noz = [thruster(c, 0.18, 0.55, 0.7, v.accent, Math.PI + 1.0), thruster(c, 0.2, 1.7, 0.55, v.accent, Math.PI + 0.75)];
+      const noz: Nozzle[] = [];
       c.fillStyle = bodyGrad(c, v.body, 0.28, 2.3);
       c.beginPath(); c.roundRect(0.05, 0.28, 4.8, 2.0, 0.35); c.fill();
       c.beginPath(); c.roundRect(3.9, 0.28, 1.08, 1.25, 0.3); c.fill();
@@ -363,6 +364,8 @@ const SIDES: Record<VehicleId, SideSpec> = {
       c.fillStyle = "#fff6c9"; c.fillRect(4.9, 0.6, 0.08, 0.2);
       c.fillStyle = "#ff3b3b"; c.fillRect(0.02, 0.5, 0.08, 0.25);
       for (const w of SIDES.minibus.wheels) arch(c, w.x, w.r, w.y - 0.02);
+      // lift jets between the axles, under the floor
+      noz.push(port(c, 1.75, 0.29, 0.46), port(c, 3.2, 0.29, 0.46));
       return noz;
     },
   },
@@ -370,7 +373,7 @@ const SIDES: Record<VehicleId, SideSpec> = {
     len: 4.8, height: 2.45,
     wheels: [{ x: 0.95, y: 0.35, r: 0.35 }, { x: 3.85, y: 0.35, r: 0.35 }],
     draw(c, v) {
-      const noz = [thruster(c, 0.18, 0.55, 0.7, v.accent, Math.PI + 1.0)];
+      const noz: Nozzle[] = [];
       c.fillStyle = bodyGrad(c, v.body, 0.28, 2.2);
       c.beginPath(); c.roundRect(0.05, 0.28, 3.55, 1.95, 0.25); c.fill();
       c.beginPath(); c.roundRect(3.4, 0.28, 1.35, 1.4, 0.35); c.fill();
@@ -397,6 +400,8 @@ const SIDES: Record<VehicleId, SideSpec> = {
       const cols = ["#ff5d8f", "#3ad1ff", "#ffd23f", "#7ce36b"];
       for (let i = 0; i < 14; i++) { c.fillStyle = cols[i % 4]; c.fillRect(0.3 + ((i * 0.83) % 3.0), 0.45 + ((i * 0.37) % 0.4), 0.08, 0.03); }
       for (const w of SIDES.icecream.wheels) arch(c, w.x, w.r, w.y - 0.02);
+      // lift jets between the axles, under the floor
+      noz.push(port(c, 1.75, 0.29, 0.44), port(c, 3.05, 0.29, 0.44));
       return noz;
     },
   },
@@ -404,7 +409,7 @@ const SIDES: Record<VehicleId, SideSpec> = {
     len: 6.2, height: 2.6,
     wheels: [{ x: 0.9, y: 0.4, r: 0.4 }, { x: 1.85, y: 0.4, r: 0.4 }, { x: 5.25, y: 0.4, r: 0.4 }],
     draw(c, v) {
-      const noz = [thruster(c, 0.16, 0.62, 0.8, "#ffd23f", Math.PI + 1.0), thruster(c, 0.14, 1.95, 0.65, "#ffd23f", Math.PI + 0.75)];
+      const noz: Nozzle[] = [];
       // cargo box
       c.fillStyle = bodyGrad(c, v.accent, 0.5, 2.6);
       c.beginPath(); c.roundRect(0.05, 0.62, 4.2, 1.98, 0.12); c.fill();
@@ -422,6 +427,8 @@ const SIDES: Record<VehicleId, SideSpec> = {
       c.fillStyle = "#fff6c9"; c.fillRect(6.06, 1.05, 0.1, 0.22);
       c.fillStyle = "#ff3b3b"; c.fillRect(0.02, 0.7, 0.08, 0.3);
       for (const w of SIDES.lorry.wheels) arch(c, w.x, w.r, w.y - 0.02);
+      // three lift jets along the chassis: under the trailer and behind the cab
+      noz.push(port(c, 2.85, 0.43, 0.48), port(c, 3.75, 0.43, 0.48), port(c, 4.6, 0.43, 0.44));
       return noz;
     },
   },

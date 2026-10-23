@@ -14,6 +14,7 @@ export const SIZES: Record<Kind, [number, number]> = {
   drone: [1.9, 0.7],
   balloon: [5.6, 8.6],
   fuel: [0.85, 1.05],
+  shieldup: [1.5, 1.5],
   coin: [0.7, 0.7],
   ramp: [7, 2.2],
   farcar: [4.3, 1.55],
@@ -222,6 +223,14 @@ export function spawnAhead(w: World): void {
       w.lastFuelX = dist;
       add(w, "fuel", x, between(w, 4, w.ceiling - 4), { bob: 0.25 });
       w.skyX = x + 8;
+      continue;
+    }
+    // a shield, rarely: never before 400 m, then a small chance per stretch of sky,
+    // at least 700 m apart (about one in a good run)
+    if (!w.demo && dist > 400 && dist - w.lastShieldX > 700 && w.rand() < 0.035) {
+      w.lastShieldX = dist;
+      add(w, "shieldup", x, between(w, 5, w.ceiling - 4), { bob: 0.35 });
+      w.skyX = x + 10;
       continue;
     }
     skyFloor = floorAt(w, x, x + 10);

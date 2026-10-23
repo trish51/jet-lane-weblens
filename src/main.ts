@@ -497,7 +497,7 @@ function handle(ev: Ev): void {
       break;
     case "near":
       runNear++;
-      fx.text(1, world.alt + v.height + 1.4, "CLOSE ONE!", "#bfe6ff");
+      fx.text(1, world.alt + v.height + 1.4, ev.bonus ? `CLOSE ONE! +${ev.bonus}` : "CLOSE ONE!", ev.bonus ? "#ffe066" : "#bfe6ff");
       sfx.near();
       cam.mood("shake");
       cam.alert();
@@ -508,7 +508,16 @@ function handle(ev: Ev): void {
       fx.text(0, world.alt + v.height + 1.4, "SHIELD!", "#bfe6ff", true);
       sfx.shield();
       cam.mood("shake");
-      $("shieldChip").classList.add("hidden");
+      shieldChip();
+      break;
+    case "shieldup":
+      fx.burst(ev.x, ev.y, "glint", 16, 7, "#bfe6ff", 0.35, 0.6);
+      fx.add({ kind: "ring", x: ev.x, y: ev.y, size: 0.5, grow: 9, max: 0.45, col: "#bfe6ff" });
+      fx.text(ev.x - world.x, ev.y + 1.4, ev.n < 0 ? "+10" : ev.n > 1 ? "SHIELD ×2!" : "SHIELD!", ev.n < 0 ? "#ffe066" : "#bfe6ff", true);
+      sfx.unlock();
+      cam.mood("bounce");
+      shieldChip();
+      hint("shield", "A <b>shield</b> takes one hit for you", 2400);
       break;
     case "empty":
       sfx.empty();
@@ -554,6 +563,12 @@ function restartAnim(el: HTMLElement, cls: string): void {
   el.classList.add(cls);
 }
 
+function shieldChip(): void {
+  const el = $("shieldChip");
+  el.classList.toggle("hidden", world.shields <= 0);
+  el.querySelector("b")!.textContent = world.shields > 1 ? "SHIELD ×2" : "SHIELD";
+}
+
 function popMult(): void {
   const el = $("multChip");
   el.textContent = "×" + world.mult;
@@ -589,7 +604,7 @@ function updateHud(force = false): void {
     lastCoins = world.coins;
     $("coinNum").textContent = String(world.coins);
   }
-  if (force) $("shieldChip").classList.toggle("hidden", world.shields <= 0);
+  if (force) shieldChip();
   // a roll in the air: is the landing going to be flat enough to bank it?
   if (world.rollsThisAir > 0 && !world.crashed) {
     const steep = world.vy < 0 && world.descent > BASE.cleanLand * 0.9;

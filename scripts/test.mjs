@@ -127,6 +127,20 @@ ok(s.mult === 2 && s.coins >= 6, `clean landing after a roll: ×${s.mult}, ${s.c
 ok(await page.locator("#multChip").isVisible(), "the multiplier shows next to the coins");
 ok(await page.locator("#trick.banked").count() === 1, "the roll chip banks");
 
+// ---- shield pickup: one shield on a normal vehicle; a second one pays coins ----
+const pick = () => page.evaluate(() => {
+  const w = window.__jl.world;
+  w.ents.push({ kind: "shieldup", x: w.x - 0.5, y: w.alt + 0.2, w: 1.5, h: 1.5, vx: 0, v: 0, phase: 0, baseY: w.alt + 0.2, bob: 0 });
+});
+await pick();
+await wait(120);
+ok(await page.evaluate(() => window.__jl.world.shields) === 1 && await page.locator("#shieldChip").isVisible(), "a shield pickup gives a shield (and shows it)");
+const c0 = await page.evaluate(() => window.__jl.world.coins);
+await pick();
+await wait(120);
+ok(await page.evaluate(() => window.__jl.world.shields) === 1 && (await page.evaluate(() => window.__jl.world.coins)) >= c0 + 10, "a second shield doesn't stack on the Rosso Jet: +10 coins instead");
+await page.evaluate(() => { window.__jl.world.shields = 0; });
+
 // ---- low jet: the pilot cam worries ----
 await page.evaluate(() => { window.__jl.world.fuel = 0.1; });
 await wait(150);
