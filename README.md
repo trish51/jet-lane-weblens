@@ -10,6 +10,14 @@
 </p>
 
 <p align="center">
+  <b><a href="https://www.snapchat.com/lens/baa1432af68840e8a6a647bcdd6921f0">▶ Play Jet Lane on Snapchat</a></b>
+</p>
+<p align="center">
+  <img src="docs/snapcode.png" width="180" alt="Snapcode for Jet Lane: scan in Snapchat to play" /><br />
+  <i>Scan with the Snapchat camera to play.</i>
+</p>
+
+<p align="center">
   <img src="docs/preview.gif" width="240" alt="Gameplay: the home screen, a run with ramps, barrel rolls and coins, the crash and game-over card, then unlocking the scooter in the garage" />
   <br /><sub><a href="docs/preview.mp4">Watch the full 31-second gameplay video (MP4, 720×1280)</a></sub>
 </p>
